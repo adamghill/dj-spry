@@ -158,6 +158,20 @@ class ContentHashes:
         return out
 
 
+def saved_at(paths, noticed):
+    """When the newest of ``paths`` was saved, to time a reload from the save, as the developer
+    feels it, not from when the watcher noticed it. ``noticed`` if that looks wrong (a copy
+    that kept an old mtime, a clock skew)."""
+    times = []
+    for p in paths:
+        try:
+            times.append(os.stat(p).st_mtime)
+        except OSError:
+            pass
+    newest = max(times, default=noticed)
+    return newest if noticed - 5 < newest <= noticed else noticed
+
+
 def plan(paths, *, pinned, child_files, watch, child_ready, extra=()):
     """What to do about changed ``paths``: ``(action, detail)`` or ``(None, None)``.
 
@@ -375,7 +389,7 @@ class Supervisor:
             self.zygote.wait()
         self.zygote = None
 
-    def restart_zygote(self, ts, fresh=False):
+    def restart_zygote(self, ts, fresh=False, saved=None):
         """``fresh``: a pinned file changed, so modules kept out because of it get another try."""
         self.stop_zygote()
         for name in (state.ZYGOTE, state.CHILD_PID, *([state.SESSION] if fresh else [])):
@@ -384,7 +398,7 @@ class Supervisor:
             except FileNotFoundError:
                 pass
         self.start_zygote()
-        self.send(f"fork {ts}")
+        self.send(f"fork {ts} {saved or ts}")
 
     # -- state -----------------------------------------------------------------
 
@@ -470,10 +484,10 @@ class Supervisor:
         if action == "zygote":
             why = "it is preloaded" if path in z.get("pinned", []) else "settings may read it"
             log(f"{shown} changed, reloading ({why}: starting a new preloader)")
-            self.restart_zygote(ts, fresh=True)
+            self.restart_zygote(ts, fresh=True, saved=saved_at(paths, ts))
         elif action == "child":
             log(f"{shown} changed, reloading")
-            self.send(f"fork {ts}")
+            self.send(f"fork {ts} {saved_at(paths, ts)}")
 
     def run(self):
         watcher = Watcher(self.project_dir, self.external_files, self.watch, state_dir=self.state_dir)

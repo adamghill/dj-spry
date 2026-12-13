@@ -284,7 +284,7 @@ def unsupported(cmd):
     raise SystemExit(state.EXIT_UNSUPPORTED)
 
 
-def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None):
+def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None, saved=None):
     inherited = set(sys.modules)
     # Stock runs the server in the reloader's inner process, which has RUN_MAIN set;
     # projects use it to do things once (start a debugger, open a browser).
@@ -319,8 +319,8 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
             reloader = Reloader(request_fd)
             autoreload.autoreload_started.send(sender=reloader)
         report(state_dir, started, inherited, migration_check_skipped=migrations.skipped)
-        took = (time.time() - started) * 1000
-        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after the change", flush=True)
+        took = (time.time() - (saved or started)) * 1000
+        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after the save", flush=True)
 
     cmd.on_bind = on_bind
     cmd.run_from_argv([sys.argv[0], "runserver", *runserver_args, "--noreload"])

@@ -283,7 +283,9 @@ class Zygote:
             if self.draining:
                 time.sleep(0.005)
 
-    def fork_child(self, started):
+    def fork_child(self, started, saved=None):
+        """``started``: when the change was noticed. ``saved``: when the file was saved, for the
+        "ready N ms after the save" line."""
         self.stop_child()
         self.close_pending()  # idle connections the child would never hear from
         sys.stdout.flush()
@@ -303,7 +305,9 @@ class Zygote:
 
                 output = child.capture_stderr()
 
-                child.main(self.sock.fileno(), self.ns.runserver_args, self.state_dir, started, r, self.req_w)
+                child.main(
+                    self.sock.fileno(), self.ns.runserver_args, self.state_dir, started, r, self.req_w, saved=saved
+                )
                 code = 0
             except SystemExit as e:
                 code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
@@ -363,7 +367,8 @@ class Zygote:
         """Run one command; False when it is time to exit."""
         cmd, _, rest = line.decode().partition(" ")
         if cmd == "fork":
-            self.fork_child(float(rest) if rest else time.time())
+            times = [float(t) for t in rest.split()] or [time.time()]
+            self.fork_child(times[0], saved=times[-1])
         elif cmd == "learn":
             self.learn()
         elif cmd == "changed" and self.child is not None:

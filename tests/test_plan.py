@@ -2,6 +2,8 @@
 
 import os
 
+import pytest
+
 from dj_spry import preload
 from dj_spry.supervisor import glob_match, plan, segments_match
 
@@ -183,3 +185,21 @@ def test_content_hashes_do_not_trust_files_modified_after_the_fork(tmp_path):
     other = tmp_path / "unseen.html"
     other.write_text("x")
     assert ContentHashes().changed([str(other)]) == {str(other)}  # never hashed: counts
+
+
+def test_reloads_are_timed_from_the_save(tmp_path):
+    import time
+
+    from dj_spry.supervisor import saved_at
+
+    f, g = tmp_path / "a.py", tmp_path / "b.py"
+    f.write_text("")
+    g.write_text("")
+    now = time.time()
+    os.utime(f, (now - 0.2, now - 0.2))
+    os.utime(g, (now - 0.1, now - 0.1))
+    assert saved_at([str(f), str(g)], now) == pytest.approx(now - 0.1)  # the newest save
+    os.utime(g, (now - 3600, now - 3600))
+    os.utime(f, (now - 3600, now - 3600))
+    assert saved_at([str(f), str(g)], now) == now  # an old mtime (a copy): when noticed
+    assert saved_at([str(tmp_path / "gone.py")], now) == now
