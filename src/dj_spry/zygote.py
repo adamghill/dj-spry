@@ -162,7 +162,7 @@ class Zygote:
         bad = set(self.cache.bad) | set(result["threaded"])
         bad |= {n for n in result["failed"] if n not in result["blamed"]}
         if result["threaded"]:
-            log(f"not preloading {result['threaded'][0]}: importing it starts a thread")
+            log(f"skip preloading {result['threaded'][0]} (would start a new thread)")
         if result["blamed"]:
             name, cause = next(iter(result["blamed"].items()))
             log(f"not preloading {name} for now: it fails in {os.path.relpath(cause, self.ns.project_dir)}")
