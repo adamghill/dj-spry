@@ -92,6 +92,10 @@ The zygote is shown as "preloader" in the log.
   quiet for a second: stock's next restart is a new interpreter, which reads new `.pth` files
   (editable installs) and lets libraries re-check optional dependencies (DRF's `compat`
   looks for `markdown` at import time).
+* **Saving without changes doesn't reload.** Stock reloads on any mtime change; dj-spry keeps a
+  content hash (16 bytes) of the project files each server loaded, taken when it reports, and
+  of any other watched file from its first change, and logs `saved unchanged; not reloading`
+  instead. While the server is down (it crashed), any save retries, as in stock.
 * **No stale bytecode.** Python trusts a `.pyc` while the source's mtime, in whole seconds,
   and size are unchanged, so under stock two same-size edits within a second (`v1` -> `v2`
   -> `v3`) can run the older code. dj-spry deletes a changed file's `.pyc` before reloading.

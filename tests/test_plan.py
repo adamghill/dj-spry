@@ -150,3 +150,36 @@ def test_drop_bytecode_removes_every_level_of_that_module_only(tmp_path):
     drop_bytecode(str(tmp_path / "views.py"))
     left = sorted(p.name for p in (tmp_path / "__pycache__").iterdir())
     assert left and all(n.startswith("viewsets.") for n in left), left
+
+
+def test_content_hashes_skip_saves_that_change_nothing(tmp_path):
+    import time
+
+    from dj_spry.supervisor import ContentHashes
+
+    f = tmp_path / "views.py"
+    f.write_text("A = 1\n")
+    hashes = ContentHashes()
+    hashes.remember([str(f)], time.time() + 1)
+    assert hashes.changed([str(f)]) == set()  # saved as is
+    f.write_text("A = 2\n")
+    assert hashes.changed([str(f)]) == {str(f)}
+    assert hashes.changed([str(f)]) == set()
+    f.unlink()
+    assert hashes.changed([str(f)]) == {str(f)}
+
+
+def test_content_hashes_do_not_trust_files_modified_after_the_fork(tmp_path):
+    # The server may have loaded the older content: the file's first change must count.
+    import time
+
+    from dj_spry.supervisor import ContentHashes
+
+    f = tmp_path / "views.py"
+    f.write_text("A = 1\n")
+    hashes = ContentHashes()
+    hashes.remember([str(f)], time.time() - 60)
+    assert hashes.changed([str(f)]) == {str(f)}
+    other = tmp_path / "unseen.html"
+    other.write_text("x")
+    assert ContentHashes().changed([str(other)]) == {str(other)}  # never hashed: counts

@@ -13,6 +13,7 @@ The supervisor may use threads (watchfiles does); the zygote may not.
 import argparse
 import fnmatch
 import glob
+import hashlib
 import importlib.util
 import json
 import os
@@ -108,6 +109,53 @@ def drop_bytecode(path):
             os.unlink(f)
         except OSError:
             pass
+
+
+_UNSEEN = object()
+
+
+def digest(path):
+    """A file's content hash; None if it can't be read (gone, a directory)."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.blake2b(f.read(), digest_size=16).digest()
+    except OSError:
+        return None
+
+
+class ContentHashes:
+    """Content hashes of watched files, so a save that changes nothing doesn't reload.
+
+    Stock reloads on any mtime change. A file's hash is taken when the server that loaded it
+    reports (only if it wasn't modified since that server was forked: it may hold the older
+    content), or else at its first change, which therefore always counts. 16 bytes a file.
+    """
+
+    def __init__(self):
+        self.known = {}
+
+    def remember(self, paths, before):
+        """Hash ``paths`` not modified since ``before`` (a time.time()) and not hashed yet."""
+        limit = int(before * 1e9)
+        for p in paths:
+            if p in self.known:
+                continue
+            try:
+                if os.stat(p).st_mtime_ns >= limit:
+                    continue
+            except OSError:
+                continue
+            self.known[p] = digest(p)
+
+    def changed(self, paths):
+        """The paths whose content differs from the last hash (or was never hashed)."""
+        out = set()
+        for p in paths:
+            new = digest(p)
+            if self.known.get(p, _UNSEEN) != new:
+                out.add(p)
+            self.known[p] = new
+        return out
 
 
 def plan(paths, *, pinned, child_files, watch, child_ready, extra=()):
@@ -248,6 +296,7 @@ class Supervisor:
         self.started_zygote_at = None
         self.learned = None
         self.site_roots = preload.site_roots()
+        self.hashes = ContentHashes()
         self.packages = preload.environment()
         self.packages_changed_at = None
 
@@ -358,22 +407,48 @@ class Supervisor:
         if rep and rep["pid"] != self.learned:
             self.learned = rep["pid"]
             self.send("learn")
+            self.remember_contents(rep)
+
+    def remember_contents(self, rep):
+        """Hash the project files the new server and the preloader loaded (see ContentHashes)."""
+        forked = (state.read_json(self.state_dir, state.CHILD_PID) or {}).get("started")
+        if forked is None:
+            return
+        pinned = (state.read_json(self.state_dir, state.ZYGOTE) or {}).get("pinned", [])
+        files = {f for _, f in rep.get("modules", []) if f} | set(pinned)
+        inside = self.project_dir + os.sep
+        self.hashes.remember(sorted(f for f in files if f.startswith(inside)), forked)
 
     def on_changes(self, paths, ts):
-        for p in paths:
-            if p.endswith(".py"):
-                drop_bytecode(p)
         z = state.read_json(self.state_dir, state.ZYGOTE) or {}
         rep = state.read_json(self.state_dir, state.CHILD_REPORT) or {}
         current = (state.read_json(self.state_dir, state.CHILD_PID) or {}).get("pid")
-        action, path = plan(
-            paths,
-            pinned=set(z.get("pinned", [])),
-            child_files={f for _, f in rep.get("modules", []) if f},
-            watch=rep.get("watch", {}),
-            child_ready=bool(current) and rep.get("pid") == current,
-            extra=self.watch,
-        )
+        ready = bool(current) and rep.get("pid") == current
+
+        def decide(paths):
+            return plan(
+                paths,
+                pinned=set(z.get("pinned", [])),
+                child_files={f for _, f in rep.get("modules", []) if f},
+                watch=rep.get("watch", {}),
+                child_ready=ready,
+                extra=self.watch,
+            )
+
+        changed = self.hashes.changed(paths)
+        if ready and not changed:
+            # Saved with nothing changed. While the server is down, any save retries, as in stock.
+            action, path = decide(paths)
+            if action is not None:
+                shown = os.path.relpath(path if isinstance(path, str) else path[0], self.project_dir)
+                log(f"{shown} saved unchanged; not reloading")
+            return
+        if ready:
+            paths = changed
+        for p in paths:
+            if p.endswith(".py"):
+                drop_bytecode(p)
+        action, path = decide(paths)
         if action == "changed":
             self.send(f"changed {json.dumps(path)}")  # the child logs if it needs replacing
             return

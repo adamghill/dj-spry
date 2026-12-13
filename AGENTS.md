@@ -58,6 +58,9 @@ never touches `~/.cache`.
 - **Dotenv files (`.env`, `.env.*`) and `--watch` paths restart the zygote** (`supervisor.plan`):
   settings may read them, and the zygote may hold settings. `manage.py dev` takes dj-spry's own
   options out of its arguments (`dev.split_args`); the rest go to runserver.
+- **A save that changes nothing doesn't reload** (`supervisor.ContentHashes`), except while the
+  server is down. Files are hashed when the server that loaded them reports, and only if they
+  weren't modified after it was forked: it may hold the older content.
 - **A change to installed packages starts a fresh zygote** (`Supervisor.check_packages`), after
   site-packages' mtime has been stable for `PACKAGES_SETTLE_SECONDS`, so no zygote starts
   mid-install.
@@ -95,6 +98,8 @@ never touches `~/.cache`.
   fails on macOS (the objc abort when the reloaded child calls `getproxies()`).
 - Child's stderr not saved on a failed exit -> `test_a_crash_shows_its_error_in_the_browser_and_recovers`
   and `test_a_failed_system_check_shows_in_the_browser` fail.
+- `on_changes` ignoring the hashes -> `test_a_save_that_changes_nothing_does_not_reload` fails;
+  filtering unchanged saves while the server is down -> `test_while_the_server_is_down_any_save_retries` fails.
 - No `drop_bytecode` in `on_changes` -> `test_a_same_size_edit_within_the_same_second_is_not_served_stale` fails.
 - `.dj_spry_cache` not ignored by the watcher -> `test_cache_writes_are_not_changes_even_when_the_project_watches_everything`
   fails (a restart loop). That test also caught the state dir being watched when inside the project.

@@ -479,6 +479,32 @@ def test_a_library_that_ran_a_thread_at_import_can_be_preloaded(project):
         lib.unlink(missing_ok=True)
 
 
+def test_a_save_that_changes_nothing_does_not_reload(server, project):
+    wait_learned(server)  # the server has reported; its files are hashed
+    before, zygote = pid(server), server.zygote()["pid"]
+    for f in (project / "shop/views.py", project / "example_project/settings.py"):  # child, preloader
+        f.write_text(f.read_text())
+        deadline = time.monotonic() + 2
+        while f"{f.name} saved unchanged" not in server.output():
+            assert time.monotonic() < deadline, server.output()
+            time.sleep(0.05)
+    assert pid(server) == before and server.zygote()["pid"] == zygote
+    edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+    wait_for(server.port, "/", lambda s, b: b == "v2")
+
+
+def test_while_the_server_is_down_any_save_retries(server, project):
+    views = project / "shop/views.py"
+    edit(views, 'MESSAGE = "v1"', 'MESSAGE = "v1" +')
+    wait_for(server.port, "/", lambda s, b: s == 503)
+    retries = server.output().count("views.py changed, reloading")
+    views.write_text(views.read_text())  # unchanged, but the server is down: try again
+    deadline = time.monotonic() + 3
+    while server.output().count("views.py changed, reloading") == retries:
+        assert time.monotonic() < deadline, server.output()
+        time.sleep(0.05)
+
+
 def test_sigterm_stops_every_process(project):
     s = Server(project).start()
     try:
