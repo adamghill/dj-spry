@@ -12,6 +12,8 @@ The supervisor may use threads (watchfiles does); the zygote may not.
 
 import argparse
 import fnmatch
+import glob
+import importlib.util
 import json
 import os
 import shutil
@@ -86,6 +88,25 @@ def is_env_file(path):
 
 def under_any(path, roots):
     return any(path == r or path.startswith(r + os.sep) for r in roots)
+
+
+def drop_bytecode(path):
+    """Delete the cached bytecode of a changed ``.py`` file, so the next import compiles it.
+
+    A ``.pyc`` is trusted while the source's mtime, in whole seconds, and size match the ones it
+    was compiled from: a same-size edit within the same second would run the old code (under
+    stock too). Every optimization level's file goes.
+    """
+    try:
+        cached = importlib.util.cache_from_source(path)
+    except (NotImplementedError, ValueError):
+        return
+    head = os.path.join(os.path.dirname(cached), os.path.basename(cached).split(".", 1)[0])
+    for f in glob.glob(f"{glob.escape(head)}.{sys.implementation.cache_tag}*.pyc"):
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
 
 
 def plan(paths, *, pinned, child_files, watch, child_ready, extra=()):
@@ -330,6 +351,9 @@ class Supervisor:
             self.send("learn")
 
     def on_changes(self, paths, ts):
+        for p in paths:
+            if p.endswith(".py"):
+                drop_bytecode(p)
         z = state.read_json(self.state_dir, state.ZYGOTE) or {}
         rep = state.read_json(self.state_dir, state.CHILD_REPORT) or {}
         current = (state.read_json(self.state_dir, state.CHILD_PID) or {}).get("pid")

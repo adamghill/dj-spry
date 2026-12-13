@@ -87,6 +87,9 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
   quiet for a second: stock's next restart is a new interpreter, which reads new `.pth` files
   (editable installs) and lets libraries re-check optional dependencies (DRF's `compat`
   looks for `markdown` at import time).
+* **No stale bytecode.** Python trusts a `.pyc` while the source's mtime, in whole seconds,
+  and size are unchanged, so under stock two same-size edits within a second (`v1` -> `v2`
+  -> `v3`) can run the older code. dj-spry deletes a changed file's `.pyc` before reloading.
 * **URL reversing doesn't start from scratch after a reload.** The first `reverse()` or
   `{% url %}` after a reload makes Django turn every URL regex into reverse-lookup templates;
   with many ModelAdmins that is thousands of patterns. The results depend only on the pattern

@@ -255,8 +255,6 @@ def test_static_and_template_edits_tell_the_browser_without_a_restart(server, pr
 def test_python_edit_ends_the_event_stream_at_once_and_changes_the_version(server, project):
     wait_learned(server)  # browser-reload must not be preloaded: each process needs its own version
     for i in (1, 2):
-        # a same-size edit within the same second would reuse the stale .pyc (stock too)
-        time.sleep(1.1 if i > 1 else 0)
         events = Events(server.port)
         try:
             version = events.next()["versionId"]
@@ -284,7 +282,6 @@ def test_a_watched_file_no_receiver_handles_restarts_the_server(server, project)
 
 def reload_view(server, project, n):
     """Edit the view to MESSAGE v{n}; return once a new server child serves it and has reported."""
-    time.sleep(1.1)  # same-size edits within a second can reuse a stale .pyc (stock too)
     views = project / "shop/views.py"
     views.write_text(views.read_text().replace(f'MESSAGE = "v{n - 1}"', f'MESSAGE = "v{n}"'))
     wait_for(server.port, "/", lambda s, b: b == f"v{n}")
@@ -433,6 +430,18 @@ def test_cache_writes_are_not_changes_even_when_the_project_watches_everything(p
         first = pid(s)
         time.sleep(3)
         assert pid(s) == first, s.output()
+
+
+def test_a_same_size_edit_within_the_same_second_is_not_served_stale(server, project):
+    # A .pyc is trusted while the source's mtime (whole seconds) and size match: stock would
+    # run v2's bytecode for v3 here.
+    views = project / "shop/views.py"
+    edit(views, 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+    wait_for(server.port, "/", lambda s, b: b == "v2")
+    first = views.stat()
+    edit(views, 'MESSAGE = "v2"', 'MESSAGE = "v3"')
+    os.utime(views, ns=(first.st_atime_ns, first.st_mtime_ns))  # deterministic "same second"
+    wait_for(server.port, "/", lambda s, b: b == "v3", timeout=5)
 
 
 def test_sigterm_stops_every_process(project):

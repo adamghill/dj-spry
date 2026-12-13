@@ -131,3 +131,22 @@ def test_watch_paths_restart_the_zygote():
     assert decide(["/srv/conf/a/b.toml"], extra=extra) == ("zygote", "/srv/conf/a/b.toml")
     assert decide(["/srv/conference.toml"], extra=extra) == (None, None)
     assert decide([f"{P}/config.yaml"], extra=[f"{P}/config.yaml"]) == ("zygote", f"{P}/config.yaml")
+
+
+def test_drop_bytecode_removes_every_level_of_that_module_only(tmp_path):
+    import importlib.util
+    import py_compile
+
+    from dj_spry.supervisor import drop_bytecode
+
+    for name in ("views", "viewsets"):
+        (tmp_path / f"{name}.py").write_text("X = 1\n")
+        for level in (0, 1):
+            py_compile.compile(
+                str(tmp_path / f"{name}.py"),
+                cfile=importlib.util.cache_from_source(str(tmp_path / f"{name}.py"), optimization=level or ""),
+                optimize=level,
+            )
+    drop_bytecode(str(tmp_path / "views.py"))
+    left = sorted(p.name for p in (tmp_path / "__pycache__").iterdir())
+    assert left and all(n.startswith("viewsets.") for n in left), left
