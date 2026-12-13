@@ -493,6 +493,24 @@ def test_a_save_that_changes_nothing_does_not_reload(server, project):
     wait_for(server.port, "/", lambda s, b: b == "v2")
 
 
+def test_a_first_save_of_dotenv_or_watch_files_that_changes_nothing_does_not_restart(project, tmp_path):
+    # These restart the preloader (about a second), so they are hashed at startup.
+    (project / ".env").write_text("A=1\n")
+    shared = tmp_path / "shared" / "app.cfg"
+    shared.parent.mkdir()
+    shared.write_text("x\n")
+    with Server(project, extra=["--watch", str(shared.parent)]) as s:
+        assert get(s.port, "/")[0] == 200
+        zygote = s.zygote()["pid"]
+        for f in (project / ".env", shared):
+            f.write_text(f.read_text())
+            deadline = time.monotonic() + 2
+            while f"{f.name} saved unchanged" not in s.output():
+                assert time.monotonic() < deadline, s.output()
+                time.sleep(0.05)
+        assert s.zygote()["pid"] == zygote and "starting a new preloader" not in s.output()
+
+
 def test_while_the_server_is_down_any_save_retries(server, project):
     views = project / "shop/views.py"
     edit(views, 'MESSAGE = "v1"', 'MESSAGE = "v1" +')

@@ -257,6 +257,18 @@ class Watcher:
                 time.sleep(0.5)
                 yield self._stat(polled()) | self._stat(self.external_files())
 
+    def restart_files(self, watch):
+        """Dotenv files in the project and every file under ``watch``: the files that restart
+        the zygote when they change, hashed at startup so a no-op save of one never does."""
+        yield from (f for f in self._project_files() if is_env_file(f))
+        for p in watch:
+            if os.path.isdir(p):
+                for root, dirs, files in os.walk(p):
+                    dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+                    yield from (os.path.realpath(os.path.join(root, f)) for f in files)
+            else:
+                yield p
+
     def _extra_files(self):
         for p in [*self.extra_watched, *self.extra_polled]:
             if os.path.isdir(p):
@@ -468,8 +480,11 @@ class Supervisor:
         log(f"watching {self.project_dir} with {watcher.kind}")
         if self.watch:
             log("also watching " + ", ".join(os.path.relpath(w, self.project_dir) for w in self.watch))
+        started = time.time()
         self.start_zygote()
         self.send(f"fork {time.time()}")
+        # While the zygote boots. Only files not modified since it started: it read those.
+        self.hashes.remember(list(watcher.restart_files(self.watch)), started)
         for changed in watcher:
             ts = time.time()
             self.housekeeping()

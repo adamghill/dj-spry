@@ -59,8 +59,9 @@ never touches `~/.cache`.
   settings may read them, and the zygote may hold settings. `manage.py dev` takes dj-spry's own
   options out of its arguments (`dev.split_args`); the rest go to runserver.
 - **A save that changes nothing doesn't reload** (`supervisor.ContentHashes`), except while the
-  server is down. Files are hashed when the server that loaded them reports, and only if they
-  weren't modified after it was forked: it may hold the older content.
+  server is down. Files are hashed when the server that loaded them reports (dotenv and `--watch`
+  files when the zygote starts), and only if they weren't modified after it was forked or
+  started: it may hold the older content.
 - **A change to installed packages starts a fresh zygote** (`Supervisor.check_packages`), after
   site-packages' mtime has been stable for `PACKAGES_SETTLE_SECONDS`, so no zygote starts
   mid-install.
