@@ -228,12 +228,35 @@ def candidates(report_modules, roots, already, exclude):
     return out
 
 
-def probe(names, roots, timeout=60.0):
+def probe_all(names, roots, timeout=60.0):
+    """``probe`` every name in one go, however many start threads.
+
+    A probe stops at the first module that starts a thread (the process is no longer a
+    faithful copy of the zygote), so the rest go to a fresh probe that first imports the
+    modules already found clean, as the zygote will have. Each round settles at least one
+    name, so learning ends in one step instead of one more bad module per reload.
+    """
+    total = {"ok": [], "failed": [], "threaded": [], "blamed": {}}
+    left = list(names)
+    while left:
+        result = probe(left, roots, timeout, ready=total["ok"])
+        for key in ("ok", "failed", "threaded"):
+            total[key] += result[key]
+        total["blamed"].update(result["blamed"])
+        if not result["threaded"]:
+            break
+        done = {*result["ok"], *result["failed"], *result["threaded"]}
+        left = [n for n in left if n not in done]
+    return total
+
+
+def probe(names, roots, timeout=60.0, ready=()):
     """Import ``names`` in a forked copy of this process; report which were clean.
 
     Returns ``{"ok": [...], "failed": [...], "threaded": [...], "blamed": {name: file}}``;
     ``blamed`` names the project file behind a failure (see ``blame``). Probing stops at
     the first module that starts a thread: everything imported after it is untested.
+    ``ready`` are modules already found clean, imported first without being judged.
     """
     empty = {"ok": [], "failed": [], "threaded": [], "blamed": {}}
     if not names:
@@ -249,6 +272,8 @@ def probe(names, roots, timeout=60.0):
         os.dup2(devnull, 2)
         result = {"ok": [], "failed": [], "threaded": [], "blamed": {}}
         try:
+            for name in ready:
+                importlib.import_module(name)
             base = thread_counts()
             for name in names:
                 before = set(sys.modules)

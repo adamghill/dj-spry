@@ -156,13 +156,13 @@ class Zygote:
         """
         if not names and not trusted:
             return 0
-        result = preload.probe(names, self.roots)
+        result = preload.probe_all(names, self.roots)
         result["ok"] = [*trusted, *result["ok"]]
         self.blamed.update(result["blamed"])
         bad = set(self.cache.bad) | set(result["threaded"])
         bad |= {n for n in result["failed"] if n not in result["blamed"]}
         if result["threaded"]:
-            log(f"skip preloading {result['threaded'][0]} (would start a new thread)")
+            log(f"skip preloading {', '.join(result['threaded'])} (would start a new thread)")
         if result["blamed"]:
             name, cause = next(iter(result["blamed"].items()))
             log(f"not preloading {name} for now: it fails in {os.path.relpath(cause, self.ns.project_dir)}")
@@ -213,7 +213,10 @@ class Zygote:
             t = time.perf_counter()
             n = self.import_clean(names)
             self.publish()
-            log(f"preloaded {n} more library modules for the next reload ({(time.perf_counter() - t) * 1000:.0f} ms)")
+            if n:
+                log(
+                    f"preloaded {n} more library modules for the next reload ({(time.perf_counter() - t) * 1000:.0f} ms)"
+                )
 
     def publish(self):
         state.write_json(

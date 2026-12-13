@@ -73,6 +73,23 @@ def test_probe_does_not_pass_submodules_a_failed_import_left_behind(dirs):
     assert preload.probe(["pkg", "pkg.sub"], roots)["ok"] == []
 
 
+def test_probe_all_settles_every_module_in_one_round(dirs):
+    # Stopping at the first module with a thread left the rest for the next reload: one
+    # more bad module found per save, each time paying for a probe.
+    lib, _proj, roots = dirs
+    spin = "import threading, time\nthreading.Thread(target=time.sleep, args=(5,), daemon=True).start()\n"
+    (lib / "clean_a.py").write_text("")
+    (lib / "spins_1.py").write_text(spin)
+    (lib / "clean_b.py").write_text("import clean_a\n")
+    (lib / "spins_2.py").write_text(spin)
+    (lib / "clean_c.py").write_text("")
+    (lib / "uses_spins.py").write_text("import spins_1\n")
+    names = ["clean_a", "spins_1", "clean_b", "spins_2", "clean_c", "uses_spins"]
+    result = preload.probe_all(names, roots)
+    assert result["ok"] == ["clean_a", "clean_b", "clean_c"]
+    assert result["threaded"] == ["spins_1", "spins_2", "uses_spins"]
+
+
 def test_cache_is_dropped_when_the_environment_changes(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
 
