@@ -1,0 +1,90 @@
+"""Which modules the zygote may preload, and what a failure is blamed on (no servers involved)."""
+
+import importlib
+import json
+import os
+import sys
+
+import pytest
+
+from dj_dev import preload
+
+
+@pytest.fixture
+def dirs(tmp_path, monkeypatch):
+    lib, proj = tmp_path / "lib", tmp_path / "proj"
+    lib.mkdir()
+    proj.mkdir()
+    monkeypatch.syspath_prepend(str(lib))
+    monkeypatch.syspath_prepend(str(proj))
+    before = set(sys.modules)
+    yield lib, proj, (os.path.realpath(lib), *preload.library_roots())
+    for name in set(sys.modules) - before:
+        del sys.modules[name]
+
+
+def failure(name):
+    try:
+        importlib.import_module(name)
+    except BaseException as e:  # noqa: BLE001
+        return e
+    raise AssertionError(f"{name} imported")
+
+
+def test_a_failure_raised_in_project_code_is_blamed_on_that_file(dirs):
+    lib, proj, roots = dirs
+    (proj / "broken_settings.py").write_text("X = (\n")
+    (proj / "undefined_settings.py").write_text("X = undefined\n")
+    (lib / "reads_settings.py").write_text("import undefined_settings\n")
+    assert preload.blame(failure("broken_settings"), roots) == os.path.realpath(proj / "broken_settings.py")
+    assert preload.blame(failure("reads_settings"), roots) == os.path.realpath(proj / "undefined_settings.py")
+
+
+def test_a_failure_raised_in_a_library_is_not_blamed_on_the_project(dirs):
+    lib, proj, roots = dirs
+    # like AppRegistryNotReady: raised by the library, on the way through project code
+    (lib / "needs_setup.py").write_text("raise RuntimeError('apps are not ready')\n")
+    (proj / "models_like.py").write_text("import needs_setup\n")
+    (lib / "uses_models.py").write_text("import models_like\n")
+    assert preload.blame(failure("uses_models"), roots) is None
+    assert preload.blame(failure("not_installed_anywhere"), roots) is None
+
+
+def test_probe_blames_broken_settings_even_when_a_library_hides_the_error(dirs, monkeypatch):
+    lib, proj, roots = dirs
+    (proj / "my_settings.py").write_text("X = (\n")
+    # like pydantic: the settings error is caught, and a new one raised with no chain
+    (lib / "hides_it.py").write_text(
+        "ok = True\ntry:\n    import my_settings\nexcept Exception:\n    ok = False\n"
+        "if not ok:\n    raise ValueError('bad config')\n"
+    )
+    monkeypatch.setenv("DJANGO_SETTINGS_MODULE", "my_settings")
+    result = preload.probe(["hides_it"], roots)
+    assert result["failed"] == ["hides_it"]
+    assert result["blamed"] == {"hides_it": os.path.realpath(proj / "my_settings.py")}
+
+
+def test_probe_does_not_pass_submodules_a_failed_import_left_behind(dirs):
+    lib, _proj, roots = dirs
+    (lib / "pkg").mkdir()
+    (lib / "pkg" / "__init__.py").write_text("from . import sub\nraise RuntimeError\n")
+    (lib / "pkg" / "sub.py").write_text("")
+    # in the zygote, pkg.sub would import pkg first and fail
+    assert preload.probe(["pkg", "pkg.sub"], roots)["ok"] == []
+
+
+def test_cache_is_dropped_when_the_environment_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    def load():
+        cache = preload.Cache(tmp_path / "proj")
+        return cache.modules, cache.bad
+
+    preload.Cache(tmp_path / "proj").save(["ninja"], ["needs_setup"])
+    assert load() == (["ninja"], ["needs_setup"])
+    path = preload.Cache(tmp_path / "proj").path
+    with open(path) as f:
+        data = json.load(f)
+    with open(path, "w") as f:
+        json.dump({**data, "env": "a package was upgraded"}, f)
+    assert load() == ([], [])

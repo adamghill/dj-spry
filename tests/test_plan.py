@@ -1,0 +1,115 @@
+"""What the supervisor does for each kind of change (no processes involved)."""
+
+import os
+
+from dj_dev import preload
+from dj_dev.supervisor import glob_match, plan, segments_match
+
+P = "/proj"
+VIEWS, SETTINGS, UNUSED = f"{P}/shop/views.py", f"{P}/proj/settings.py", f"{P}/scripts/tool.py"
+TEMPLATE = f"{P}/templates/page.html"
+LIB = "/venv/site-packages/ninja/conf.py"
+MO = f"{P}/locale/fr/LC_MESSAGES/django.mo"
+# what autoreload_started receivers registered: [as registered, real path, globs]
+WATCH = {
+    "globs": [
+        [f"{P}/templates", f"{P}/templates", ["**/*"]],  # Django's template receiver
+        [f"{P}/locale", f"{P}/locale", ["**/*.mo"]],  # Django's translation receiver
+        ["/tmp/proj/static", f"{P}/static", ["**/*"]],  # registered through a symlink
+    ],
+    "files": [[f"{P}/.env", f"{P}/.env"]],
+}
+
+
+def decide(paths, *, pinned=(SETTINGS, LIB), ready=True):
+    return plan(
+        set(paths),
+        pinned=set(pinned),
+        child_files={VIEWS, SETTINGS, LIB},
+        watch=WATCH,
+        child_ready=ready,
+    )
+
+
+def test_imported_module_restarts_the_child():
+    assert decide([VIEWS]) == ("child", VIEWS)
+
+
+def test_file_loaded_by_the_zygote_restarts_the_zygote():
+    assert decide([SETTINGS]) == ("zygote", SETTINGS)
+    assert decide([VIEWS, LIB]) == ("zygote", LIB)  # the bigger restart wins
+
+
+def test_settings_not_pinned_restarts_only_the_child():
+    assert decide([SETTINGS], pinned=()) == ("child", SETTINGS)
+
+
+def test_watched_files_go_to_the_child_for_file_changed():
+    assert decide([TEMPLATE]) == ("changed", [TEMPLATE])
+    assert decide([MO, f"{P}/.env"]) == ("changed", [f"{P}/.env", MO])
+
+
+def test_watched_files_are_sent_as_the_receiver_registered_them():
+    # receivers compare paths (template_dir in file_path.parents): realpaths would not match
+    assert decide([f"{P}/static/css/app.css"]) == ("changed", ["/tmp/proj/static/css/app.css"])
+
+
+def test_globs_match_like_path_glob():
+    cases = {
+        ("page.html", "**/*"): True,
+        ("a/b/page.html", "**/*"): True,
+        ("fr/LC_MESSAGES/django.mo", "**/*.mo"): True,
+        ("fr/django.po", "**/*.mo"): False,
+        ("x.css", "*.css"): True,
+        ("a/x.css", "*.css"): False,
+        ("a/b/x.css", "a/**/x.css"): True,
+    }
+    for (rel, pattern), expected in cases.items():
+        assert glob_match(rel, pattern) is expected, (rel, pattern)
+        assert segments_match(rel.split("/"), pattern.split("/")) is expected, (rel, pattern)  # Python < 3.13
+
+
+def test_template_and_module_restart_the_child():
+    assert decide([TEMPLATE, VIEWS]) == ("child", VIEWS)
+
+
+def test_unimported_python_file_is_ignored_while_serving():
+    assert decide([UNUSED]) == (None, None)
+
+
+def test_any_python_file_restarts_when_the_server_is_down():
+    # stock watches the file whose import failed; we cannot know which, so any .py
+    assert decide([UNUSED], ready=False) == ("child", UNUSED)
+
+
+def test_template_change_is_ignored_while_the_server_is_down():
+    assert decide([TEMPLATE], ready=False) == (None, None)
+
+
+def test_unwatched_files_are_ignored():
+    assert decide([f"{P}/README.md", f"{P}/locale/fr/LC_MESSAGES/django.po"]) == (None, None)
+
+
+def test_compiled_translations_restart_the_child_while_the_server_is_down():
+    assert decide([MO], ready=False) == ("child", MO)
+
+
+def test_candidates_are_library_modules_not_yet_loaded():
+    roots = ("/venv/site-packages", "/usr/lib/python3.14")
+    report = [
+        ["ninja", "/venv/site-packages/ninja/__init__.py"],
+        ["shop.views", "/proj/shop/views.py"],  # project code: never preloaded
+        ["json", "/usr/lib/python3.14/json/__init__.py"],  # already loaded
+        ["builtins", None],
+        ["__main__", "/venv/site-packages/x.py"],
+        ["pandas.core", "/venv/site-packages/pandas/core/__init__.py"],  # excluded by prefix
+        ["pandasx", "/venv/site-packages/pandasx/__init__.py"],  # not a submodule of pandas
+    ]
+    got = preload.candidates(report, roots, {"json"}, ["pandas"])
+    assert got == ["ninja", "pandasx"]
+
+
+def test_under_respects_path_boundaries():
+    assert preload.under("/venv/site-packages/a.py", ("/venv/site-packages",))
+    assert not preload.under("/venv/site-packages-old/a.py", ("/venv/site-packages",))
+    assert not preload.under(os.path.join(P, "a.py"), ("/venv/site-packages",))

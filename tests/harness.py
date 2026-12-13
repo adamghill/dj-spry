@@ -1,0 +1,130 @@
+"""Start a dev server (dj-dev or stock runserver) on a copy of the example project."""
+
+import http.client
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from dj_dev import state
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "example"
+MODES = ("dj-dev", "stock", "stock+watchfiles")
+
+
+def copy_example(dst):
+    shutil.copytree(EXAMPLE, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    return Path(dst)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def get(port, path="/", timeout=10):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("GET", path)
+        r = conn.getresponse()
+        return r.status, r.read().decode()
+    finally:
+        conn.close()
+
+
+def wait_for(port, path, pred, timeout=20):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            last = get(port, path, timeout=max(0.1, deadline - time.monotonic()))
+            if pred(*last):
+                return last
+        except OSError as e:
+            last = e
+        time.sleep(0.005)
+    raise AssertionError(f"timed out waiting on {path}; last response: {last!r}")
+
+
+def edit(path, old, new):
+    path = Path(path)
+    text = path.read_text()
+    assert old in text, (old, path)
+    path.write_text(text.replace(old, new))
+
+
+class Server:
+    def __init__(self, project, mode="dj-dev", cache_dir=None, extra=()):
+        assert mode in MODES
+        self.project, self.mode = Path(project), mode
+        self.state_dir = self.project / ".dj-dev-state"
+        self.log_path = self.project / f"server-{mode}.log"
+        self.port = free_port()
+        self.cache_dir = cache_dir or str(self.project / ".cache")
+        self.extra = list(extra)
+
+    def start(self):
+        env = dict(os.environ)
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        env["DJANGO_SETTINGS_MODULE"] = "example_project.settings"
+        env["XDG_CACHE_HOME"] = self.cache_dir
+        env["PYTHONUNBUFFERED"] = "1"
+        addr = f"127.0.0.1:{self.port}"
+        if self.mode == "dj-dev":
+            cmd = [sys.executable, "-m", "dj_dev", "--project-dir", str(self.project)]
+            cmd += ["--state-dir", str(self.state_dir), *self.extra, "--", addr]
+        else:
+            if self.mode == "stock+watchfiles":
+                env["EXAMPLE_WATCHFILES"] = "1"
+            cmd = [sys.executable, "manage.py", "runserver", addr]
+        self.log = open(self.log_path, "w")  # noqa: SIM115 - open for the server's lifetime
+        self.proc = subprocess.Popen(
+            cmd, cwd=self.project, env=env, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True
+        )
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise AssertionError(f"server exited with {self.proc.returncode}:\n{self.output()}")
+            try:
+                if get(self.port, "/", timeout=1)[0] == 200:
+                    return self
+            except OSError:
+                pass
+            time.sleep(0.01)
+        raise AssertionError(f"server never answered:\n{self.output()}")
+
+    def zygote(self):
+        return state.read_json(str(self.state_dir), state.ZYGOTE) or {}
+
+    def output(self):
+        self.log.flush()
+        return self.log_path.read_text()
+
+    def stop(self):
+        if self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+                self.proc.wait()
+            except ProcessLookupError:
+                pass
+        # the server child (stock) or zygote may outlive the leader briefly
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        self.log.close()
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *exc):
+        self.stop()

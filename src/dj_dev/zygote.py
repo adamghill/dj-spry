@@ -1,0 +1,435 @@
+"""The zygote: holds framework imports; forks server children.
+
+The listening socket is the supervisor's (``--sock-fd``): bound once, it outlives
+every zygote. While no child serves, the zygote answers requests with a 503.
+
+It must stay single-threaded (``fork()`` copies only the calling thread) and must
+never call ``django.setup()``: project models can only be imported after setup, and
+project code is what changes between reloads.
+
+Commands arrive one per line on ``--cmd-fd`` from the supervisor:
+
+* ``fork [ts]`` stop the current child (if any) and fork a new one; the old one
+                finishes its requests in progress meanwhile
+* ``learn``     preload library modules the last child reported
+* ``changed J`` pass changed files (a JSON list) to the child, which sends Django's
+                ``file_changed`` signal for each; a file no receiver handles makes the
+                child ask for a new one (``reload PID PATH`` on the request pipe)
+* ``exit``      stop the child and exit
+
+Exit code 3 asks the supervisor for a fresh zygote: a cached module failed to import
+or started a thread, and the next zygote probes everything before importing it.
+Exit code 4 (``state.EXIT_UNSUPPORTED``) passes on a server child's: give up.
+"""
+
+import argparse
+import atexit
+import errno
+import gc
+import importlib
+import os
+import re
+import select
+import signal
+import socket
+import sys
+import threading
+import time
+import traceback
+
+from dj_dev import preload, state
+
+RESTART_ME = 3
+DRAIN_TIMEOUT = 5  # seconds an old child may take to finish its requests (it stops itself sooner)
+
+
+def log(msg):
+    print(f"dj-dev: {msg}", file=sys.stderr, flush=True)
+
+
+def parse_args(argv):
+    p = argparse.ArgumentParser(prog="python -m dj_dev.zygote")
+    p.add_argument("--project-dir", required=True)
+    p.add_argument("--state-dir", required=True)
+    p.add_argument("--cmd-fd", type=int, required=True)
+    p.add_argument("--sock-fd", type=int, required=True)
+    p.add_argument("--argv0", default="manage.py")
+    p.add_argument("--pythonpath")
+    p.add_argument("--no-preload", action="store_true")
+    p.add_argument("--exclude", action="append", default=[])
+    p.add_argument("runserver_args", nargs=argparse.REMAINDER)
+    ns = p.parse_args(argv)
+    if ns.runserver_args[:1] == ["--"]:
+        ns.runserver_args = ns.runserver_args[1:]
+    return ns
+
+
+def listen_address(runserver_args):
+    """The (addr, port, ipv6) runserver will use, parsed the way runserver parses it."""
+    from django.core.management.commands.runserver import Command, naiveip_re
+
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument("addrport", nargs="?")
+    ap.add_argument("--ipv6", "-6", action="store_true", dest="use_ipv6")
+    for opt in ("--settings", "--pythonpath", "--verbosity", "-v"):
+        ap.add_argument(opt)
+    ns, _ = ap.parse_known_args(runserver_args)
+    addr, port, ipv6 = "", Command.default_port, ns.use_ipv6
+    if ns.addrport:
+        m = re.match(naiveip_re, ns.addrport)
+        if m is None or not m.group(5).isdigit():
+            raise SystemExit(f'Error: "{ns.addrport}" is not a valid port number or address:port pair.')
+        addr, _ipv4, _ipv6, _fqdn, port = m.groups()
+        if addr and _ipv6:
+            addr, ipv6 = addr[1:-1], True
+    if not addr:
+        addr = Command.default_addr_ipv6 if ipv6 else Command.default_addr
+    return addr, int(port), ipv6, ns.pythonpath
+
+
+def bind(addr, port, ipv6):
+    """Bind and listen like runserver would. The supervisor calls this and keeps the socket."""
+    sock = socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((addr, port))
+    except OSError as e:
+        errors = {
+            errno.EACCES: "You don't have permission to access that port.",
+            errno.EADDRINUSE: "That port is already in use.",
+            errno.EADDRNOTAVAIL: "That IP address can't be assigned to.",
+        }
+        raise SystemExit(f"Error: {errors.get(e.errno, e)}") from None
+    sock.listen(128)  # requests made during a reload wait here for the new child
+    return sock
+
+
+class Zygote:
+    def __init__(self, ns, sock):
+        self.ns = ns
+        self.sock = sock
+        self.state_dir = ns.state_dir
+        self.roots = preload.library_roots()
+        self.cache = preload.Cache(ns.project_dir)
+        self.exclude = [*preload.NEVER_PRELOAD, *ns.exclude]
+        # Failures blamed on project files ({module: file}): kept out of this zygote, tried
+        # again by the next one the supervisor starts (it does when one of those files changes).
+        session = state.read_json(self.state_dir, state.SESSION) or {}
+        self.blamed = dict(session.get("blamed", {}))
+        self.probe_all = bool(session.get("probe_all"))
+        self.child = None
+        self.draining = {}  # pid -> deadline: old children finishing their requests
+        self.pending = {}  # socket -> deadline: connections accepted while no child serves
+        self.last_exit = None
+        self.learned_from = None
+        self.preload_ms = 0.0
+        # Lines to the serving child (changed files). Its read end reaches EOF when the
+        # zygote closes this or dies, however it died: the child stops then.
+        self.child_w = None
+        # Children ask for their replacement here ("reload PID PATH").
+        self.req_r, self.req_w = os.pipe()
+
+    # -- preloading ------------------------------------------------------------
+
+    def save_session(self):
+        state.write_json(self.state_dir, state.SESSION, {"blamed": self.blamed, "probe_all": self.probe_all})
+
+    def restart_without(self, name, why):
+        """A cached module failed here: start a fresh zygote that probes everything.
+
+        The probe works out whether the module is bad for good, or only while some
+        project file is broken, and finds every other module affected in one go.
+        Only a failure despite a clean probe marks the module bad straight away.
+        """
+        if why == "started a thread" or self.probe_all:
+            self.cache.save(self.cache.modules, [*self.cache.bad, name])
+        log(f"preloading {name} {why}; restarting the zygote")
+        self.probe_all = True
+        self.save_session()
+        sys.exit(RESTART_ME)
+
+    def import_clean(self, names, trusted=()):
+        """Probe ``names`` in a fork, then import the clean ones here.
+
+        ``trusted`` modules imported cleanly in an earlier run (the cache): they skip
+        the probe. If one fails now, the zygote restarts and probes everything, so a
+        failed import never stays behind in a process that forks children.
+        """
+        if not names and not trusted:
+            return 0
+        result = preload.probe(names, self.roots)
+        result["ok"] = [*trusted, *result["ok"]]
+        self.blamed.update(result["blamed"])
+        bad = set(self.cache.bad) | set(result["threaded"])
+        bad |= {n for n in result["failed"] if n not in result["blamed"]}
+        if result["threaded"]:
+            log(f"not preloading {result['threaded'][0]}: importing it starts a thread")
+        if result["blamed"]:
+            name, cause = next(iter(result["blamed"].items()))
+            log(f"not preloading {name} for now: it fails in {os.path.relpath(cause, self.ns.project_dir)}")
+            self.save_session()
+        base = threading.active_count()
+        for name in result["ok"]:
+            try:
+                importlib.import_module(name)
+            except BaseException:  # noqa: BLE001 - restart rather than fork from a half import
+                self.cache.bad = sorted(bad)
+                self.restart_without(name, "failed")
+            if threading.active_count() > base:
+                self.cache.bad = sorted(bad)
+                self.restart_without(name, "started a thread")
+        modules = list(dict.fromkeys([*self.cache.modules, *result["ok"]]))
+        self.cache.save(modules, bad)
+        # Collect now rather than on the way to fork(), and keep what survives out of the
+        # children's GC passes (fewer copied pages).
+        gc.collect()
+        gc.freeze()
+        return len(result["ok"])
+
+    def initial_preload(self):
+        if self.ns.no_preload:
+            return
+        t = time.perf_counter()
+        skip = [*self.exclude, *self.cache.bad, *self.blamed]
+        cached = [n for n in self.cache.modules if not preload.excluded(n, skip)]
+        names = [n for n in preload.BASE_MODULES if n not in cached and not preload.excluded(n, skip)]
+        if self.probe_all:
+            names, cached = [*cached, *names], []
+        self.import_clean([n for n in names if n not in sys.modules], trusted=cached)
+        if self.probe_all:
+            self.probe_all = False
+            self.save_session()
+        self.preload_ms = (time.perf_counter() - t) * 1000
+
+    def learn(self):
+        if self.ns.no_preload:
+            return
+        rep = state.read_json(self.state_dir, state.CHILD_REPORT)
+        if not rep or rep["pid"] == self.learned_from:
+            return
+        self.learned_from = rep["pid"]
+        skip = [*self.exclude, *self.cache.bad, *self.blamed]
+        names = preload.candidates(rep["modules"], self.roots, sys.modules, skip)
+        if names:
+            t = time.perf_counter()
+            n = self.import_clean(names)
+            self.publish()
+            log(f"preloaded {n} more library modules for the next reload ({(time.perf_counter() - t) * 1000:.0f} ms)")
+
+    def publish(self):
+        state.write_json(
+            self.state_dir,
+            state.ZYGOTE,
+            {
+                "pid": os.getpid(),
+                "port": self.sock.getsockname()[1],
+                "modules": len(sys.modules),
+                "preload_ms": self.preload_ms,
+                # A change to any of these needs a new zygote: files it loaded, and
+                # project files whose errors kept a library out of it.
+                "pinned": sorted({*preload.loaded_files(), *self.blamed.values()}),
+            },
+        )
+
+    # -- children --------------------------------------------------------------
+
+    def reap(self):
+        """Collect exited children; True if the serving child was one of them."""
+        for pid in [self.child, *self.draining]:
+            if pid is None:
+                continue
+            try:
+                done, status = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                done, status = pid, 0
+            if done != pid:
+                continue
+            if pid == self.child:
+                self.child, self.last_exit = None, os.waitstatus_to_exitcode(status)
+                return True
+            del self.draining[pid]
+        return False
+
+    def stop_child(self):
+        """Ask the serving child to stop; it finishes its requests while the next one starts."""
+        if self.child is None:
+            return
+        os.close(self.child_w)
+        self.child_w = None
+        try:
+            os.kill(self.child, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        self.draining[self.child] = time.monotonic() + DRAIN_TIMEOUT
+        self.child = None
+
+    def kill_stragglers(self):
+        now = time.monotonic()
+        for pid, deadline in list(self.draining.items()):
+            if now >= deadline:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.draining[pid] = now + 1
+
+    def stop_all(self):
+        self.stop_child()
+        while self.draining:
+            self.reap()
+            self.kill_stragglers()
+            if self.draining:
+                time.sleep(0.005)
+
+    def fork_child(self, started):
+        self.stop_child()
+        self.close_pending()  # idle connections the child would never hear from
+        sys.stdout.flush()
+        sys.stderr.flush()
+        r, w = os.pipe()
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - runs in the child
+            code = 1
+            try:
+                for fd in (self.ns.cmd_fd, w, self.req_r):
+                    os.close(fd)
+                from dj_dev import child
+
+                child.main(self.sock.fileno(), self.ns.runserver_args, self.state_dir, started, r, self.req_w)
+                code = 0
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+                if not isinstance(e.code, int) and e.code is not None:
+                    print(e.code, file=sys.stderr)
+            except KeyboardInterrupt:
+                code = 0
+            except BaseException:  # noqa: BLE001 - report anything the server child raises
+                traceback.print_exc()
+            finally:
+                try:
+                    atexit._run_exitfuncs()
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                finally:
+                    os._exit(code)
+        os.close(r)
+        os.set_blocking(w, False)  # a stuck child must not stall the zygote
+        self.child, self.child_w = pid, w
+        state.write_json(self.state_dir, state.CHILD_PID, {"pid": pid, "started": started})
+
+    # -- while no child is serving ---------------------------------------------
+
+    def accept_pending(self):
+        try:
+            conn, _ = self.sock.accept()
+        except OSError:
+            return
+        conn.setblocking(False)
+        self.pending[conn] = time.monotonic() + 5
+
+    def unavailable(self, conn):
+        """Answer a request that arrived while no child was serving with a short 503."""
+        del self.pending[conn]
+        with conn:
+            try:
+                conn.recv(65536)
+                body = (
+                    f"dj-dev: the Django server process exited (code {self.last_exit}).\n"
+                    "See the terminal for the error; save a file to reload.\n"
+                ).encode()
+                conn.settimeout(1)
+                conn.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                    b"Retry-After: 1\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+                )
+            except OSError:
+                pass
+
+    def close_pending(self, expired_only=False):
+        now = time.monotonic()
+        for conn, deadline in list(self.pending.items()):
+            if not expired_only or now >= deadline:
+                del self.pending[conn]
+                conn.close()
+
+    # -- main loop -------------------------------------------------------------
+
+    def command(self, line):
+        """Run one command; False when it is time to exit."""
+        cmd, _, rest = line.decode().partition(" ")
+        if cmd == "fork":
+            self.fork_child(float(rest) if rest else time.time())
+        elif cmd == "learn":
+            self.learn()
+        elif cmd == "changed" and self.child is not None:
+            try:
+                os.write(self.child_w, f"{rest}\n".encode())
+            except (BlockingIOError, BrokenPipeError):
+                pass
+        elif cmd == "exit":
+            return False
+        return True
+
+    def child_requests(self):
+        for line in os.read(self.req_r, 65536).decode().splitlines():
+            cmd, pid, path = (line.split(" ", 2) + ["", ""])[:3]
+            # Stock: a file no file_changed receiver handled restarts the server.
+            if cmd == "reload" and pid == str(self.child):
+                log(f"{os.path.relpath(path, self.ns.project_dir)} changed, reloading")
+                self.fork_child(time.time())
+
+    def run(self):
+        if self.ns.pythonpath:
+            sys.path.insert(0, self.ns.pythonpath)
+        self.initial_preload()
+        self.publish()
+        log(f"zygote ready (pid {os.getpid()}): {len(sys.modules)} modules preloaded in {self.preload_ms:.0f} ms")
+        fd, buf = self.ns.cmd_fd, b""
+        try:
+            while True:
+                if self.reap():
+                    if self.last_exit == state.EXIT_UNSUPPORTED:
+                        raise SystemExit(state.EXIT_UNSUPPORTED)
+                    log(f"server process exited (code {self.last_exit}); waiting for a change")
+                self.kill_stragglers()
+                self.close_pending(expired_only=True)
+                watch = [fd, self.req_r, *self.pending] + ([self.sock] if self.child is None else [])
+                ready = select.select(watch, [], [], 0.25)[0]
+                if self.req_r in ready:
+                    self.child_requests()
+                # Commands first: a pending "fork" beats answering 503.
+                if fd in ready:
+                    data = os.read(fd, 4096)
+                    if not data:  # the supervisor went away
+                        return
+                    buf += data
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        if not self.command(line):
+                            return
+                for conn in ready:
+                    if conn in self.pending:
+                        self.unavailable(conn)
+                if self.sock in ready and self.child is None:
+                    self.accept_pending()
+        finally:
+            self.close_pending()
+            self.stop_all()
+
+
+def main(argv=None):
+    ns = parse_args(sys.argv[1:] if argv is None else argv)
+    os.chdir(ns.project_dir)
+    if ns.project_dir not in sys.path:
+        sys.path.insert(0, ns.project_dir)
+    # What stock's server process sees: settings often test `"runserver" in sys.argv`,
+    # and libraries the zygote preloads may read settings.
+    sys.argv = [ns.argv0, "runserver", *ns.runserver_args]
+    # Ctrl-C reaches the whole process group; the supervisor decides what happens.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    sock = socket.socket(fileno=ns.sock_fd)
+    Zygote(ns, sock).run()
+
+
+if __name__ == "__main__":
+    main()

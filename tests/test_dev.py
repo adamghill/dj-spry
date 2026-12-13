@@ -1,0 +1,354 @@
+"""End to end: run dj-dev on a copy of the example project and edit files under it."""
+
+import glob
+import http.client
+import json
+import os
+import signal
+import socket
+import sys
+import threading
+import time
+
+import pytest
+from harness import Server, copy_example, edit, get, wait_for
+
+from dj_dev import child
+
+pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="dj-dev needs os.fork()")
+
+
+@pytest.fixture
+def project(tmp_path):
+    return copy_example(tmp_path / "proj")
+
+
+@pytest.fixture
+def server(project):
+    with Server(project) as s:
+        yield s
+
+
+def pid(server):
+    return get(server.port, "/pid/")[1]
+
+
+def wait_learned(server, timeout=20):
+    """Until the zygote has preloaded what the first server child imported."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if any(p.endswith(os.path.join("ninja", "__init__.py")) for p in server.zygote().get("pinned", [])):
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"zygote never learned the library modules:\n{server.output()}")
+
+
+def alive(p):
+    try:
+        os.kill(p, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_serves_the_project(server):
+    assert get(server.port, "/") == (200, "v1")
+    assert get(server.port, "/drf/")[0] == 200
+    assert get(server.port, "/api/ping")[1] == '{"pong": true}'
+    assert "Starting WSGI development server" in server.output()  # stock runserver ran
+
+
+def test_runserver_output_and_env_match_stock(server, project):
+    out = server.output()
+    assert "System check identified no issues" in out
+    # stock serves from the reloader's inner process, which sees RUN_MAIN
+    edit(project / "shop/views.py", "return HttpResponse(MESSAGE)", 'return HttpResponse(os.environ.get("RUN_MAIN"))')
+    wait_for(server.port, "/", lambda s, b: b == "true")
+
+
+def test_editing_a_view_reloads_in_a_new_process(server, project):
+    before = pid(server)
+    edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+    wait_for(server.port, "/", lambda s, b: b == "v2")
+    assert pid(server) != before
+
+
+def test_editing_a_template_does_not_restart(server, project):
+    before = pid(server)
+    assert get(server.port, "/page/")[1].strip() == "<p>template one</p>"
+    (project / "templates/page.html").write_text("<p>template two</p>\n")
+    wait_for(server.port, "/page/", lambda s, b: b.strip() == "<p>template two</p>")
+    assert pid(server) == before
+
+
+def test_editing_settings_preloaded_by_a_library_restarts_the_zygote(server, project):
+    wait_learned(server)
+    z = server.zygote()
+    settings_file = os.path.realpath(project / "example_project/settings.py")
+    # django-ninja reads settings when imported, so the zygote has settings.py loaded
+    assert settings_file in z["pinned"]
+    edit(project / "example_project/settings.py", 'GREETING = "hello"', 'GREETING = "bonjour"')
+    wait_for(server.port, "/greeting/", lambda s, b: b == "bonjour")
+    assert server.zygote()["pid"] != z["pid"]
+
+
+def test_library_preloads_are_used_after_learning(server, project):
+    wait_learned(server)
+    edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+    wait_for(server.port, "/", lambda s, b: b == "v2")
+    assert get(server.port, "/api/ping")[0] == 200
+
+
+def test_syntax_error_answers_503_then_recovers(server, project):
+    edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v1" +')
+    _status, body = wait_for(server.port, "/", lambda s, b: s == 503)
+    assert "dj-dev" in body and "exited" in body
+    edit(project / "shop/views.py", 'MESSAGE = "v1" +', 'MESSAGE = "v3"')
+    wait_for(server.port, "/", lambda s, b: b == "v3")
+
+
+def test_error_in_a_module_imported_later_is_watched(server, project):
+    # break urls.py's import of a new module; fixing the *new* module must reload
+    (project / "shop/extra.py").write_text("VALUE = (\n")
+    edit(project / "example_project/urls.py", "from shop import views", "from shop import views, extra")
+    wait_for(server.port, "/", lambda s, b: s == 503)
+    (project / "shop/extra.py").write_text("VALUE = 1\n")
+    wait_for(server.port, "/", lambda s, b: s == 200 and b == "v1")
+
+
+def test_unrelated_files_do_not_restart(server, project):
+    before = pid(server)
+    (project / "notes.txt").write_text("hello")
+    (project / "scratch.py").write_text("x = 1\n")  # never imported
+    time.sleep(1.0)
+    assert pid(server) == before
+
+
+def test_requests_during_a_reload_wait_instead_of_failing(server, project):
+    edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+    # the socket stays open in the zygote, so no "connection refused" window
+    failures = 0
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            if get(server.port, "/")[1] == "v2":
+                break
+        except ConnectionRefusedError:
+            failures += 1
+    assert failures == 0
+
+
+def test_requests_during_a_zygote_restart_wait_instead_of_failing(server, project):
+    wait_learned(server)
+    edit(project / "example_project/settings.py", 'GREETING = "hello"', 'GREETING = "bonjour"')
+    # the supervisor holds the socket, so a new zygote doesn't mean a closed port
+    errors = []
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        try:
+            if get(server.port, "/greeting/")[1] == "bonjour":
+                break
+        except OSError as e:
+            errors.append(e)
+    assert errors == []
+
+
+def test_a_request_in_flight_during_a_reload_finishes(server, project):
+    slow = {}
+
+    def request():
+        slow["response"] = get(server.port, "/slow/?s=1.5")
+        slow["at"] = time.monotonic()
+
+    t = threading.Thread(target=request)
+    t.start()
+    time.sleep(0.3)  # the old child is in the view now
+    edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+    wait_for(server.port, "/", lambda s, b: b == "v2")
+    new_child_at = time.monotonic()
+    t.join(10)
+    assert slow["response"] == (200, "v1")  # the old child finished it with the old code
+    assert new_child_at < slow["at"]  # and the new child didn't wait for it
+
+
+def test_server_sees_stock_argv(server):
+    # settings often test `"runserver" in sys.argv`
+    assert get(server.port, "/argv/")[1] == f"manage.py runserver 127.0.0.1:{server.port}"
+
+
+def test_child_exits_when_the_zygote_dies(server):
+    zygote_pid, child_pid = server.zygote()["pid"], int(pid(server))
+    os.kill(zygote_pid, signal.SIGKILL)
+    deadline = time.monotonic() + 5
+    while alive(child_pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not alive(child_pid)  # not an orphan serving old code
+    wait_for(server.port, "/", lambda s, b: s == 200 and b == "v1")  # the supervisor started another
+    assert int(pid(server)) != child_pid
+
+
+def test_an_idle_connection_does_not_get_the_503_meant_for_requests(server, project):
+    edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v1" +')
+    wait_for(server.port, "/", lambda s, b: s == 503)
+    # a browser's preconnect: the zygote accepts it, it never sends a request
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as idle:
+        time.sleep(0.3)
+        edit(project / "shop/views.py", 'MESSAGE = "v1" +', 'MESSAGE = "v3"')
+        wait_for(server.port, "/", lambda s, b: b == "v3")
+        assert idle.recv(100) == b""  # closed when the child started, not answered
+
+
+def test_broken_settings_do_not_keep_libraries_out_for_good(server, project):
+    wait_learned(server)
+    settings = project / "example_project/settings.py"
+    edit(settings, 'GREETING = "hello"', 'GREETING = "hello" +')
+    wait_for(server.port, "/greeting/", lambda s, b: s == 503)
+    edit(settings, 'GREETING = "hello" +', 'GREETING = "bonjour"')
+    wait_for(server.port, "/greeting/", lambda s, b: b == "bonjour")
+    wait_learned(server)  # ninja is preloaded again
+    (cache,) = glob.glob(os.path.join(server.cache_dir, "dj-dev", "*.json"))
+    with open(cache) as f:
+        assert not [m for m in json.load(f)["bad"] if m.split(".")[0] in ("ninja", "rest_framework")]
+
+
+class Events:
+    """django-browser-reload's event stream, as the browser reads it."""
+
+    def __init__(self, port):
+        self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        self.conn.request("GET", "/__reload__/events/", headers={"Accept": "text/event-stream"})
+        self.response = self.conn.getresponse()
+        assert self.response.status == 200
+
+    def next(self):
+        """The next message, or None once the server closed the stream."""
+        while line := self.response.readline():
+            if line.startswith(b"data: "):
+                return json.loads(line[6:])
+        return None
+
+    def close(self):
+        self.conn.close()
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new"), [("static/site.css", "black", "red"), ("templates/page.html", "one", "two")]
+)
+def test_static_and_template_edits_tell_the_browser_without_a_restart(server, project, path, old, new):
+    before = pid(server)
+    events = Events(server.port)
+    try:
+        assert events.next()["type"] == "ping"
+        edit(project / path, old, new)
+        deadline = time.monotonic() + 5
+        while (message := events.next()) and message["type"] == "ping" and time.monotonic() < deadline:
+            pass
+        assert message == {"type": "reload"}  # sent by browser-reload's file_changed receiver
+    finally:
+        events.close()
+    assert pid(server) == before
+
+
+def test_python_edit_ends_the_event_stream_at_once_and_changes_the_version(server, project):
+    wait_learned(server)  # browser-reload must not be preloaded: each process needs its own version
+    for i in (1, 2):
+        # a same-size edit within the same second would reuse the stale .pyc (stock too)
+        time.sleep(1.1 if i > 1 else 0)
+        events = Events(server.port)
+        try:
+            version = events.next()["versionId"]
+            edit(project / "shop/views.py", f'MESSAGE = "v{i}"', f'MESSAGE = "v{i + 1}"')
+            t = time.monotonic()
+            while events.next() is not None:
+                pass
+            # the old child doesn't hold the stream open for the drain: the browser reconnects now
+            assert time.monotonic() - t < child.DRAIN_SECONDS
+        finally:
+            events.close()
+        wait_for(server.port, "/", lambda s, b, i=i: b == f"v{i + 1}")
+        events = Events(server.port)
+        try:
+            assert events.next()["versionId"] != version
+        finally:
+            events.close()
+
+
+def test_a_watched_file_no_receiver_handles_restarts_the_server(server, project):
+    before = pid(server)
+    (project / "watched.txt").write_text("two\n")  # added to extra_files by shop's receiver
+    wait_for(server.port, "/pid/", lambda s, b: s == 200 and b != before)
+
+
+def test_sigterm_stops_every_process(project):
+    s = Server(project).start()
+    try:
+        zygote_pid, child_pid = s.zygote()["pid"], int(pid(s))
+        t = time.monotonic()
+        os.kill(s.proc.pid, signal.SIGTERM)
+        s.proc.wait(10)
+        deadline = time.monotonic() + 5
+        while (alive(zygote_pid) or alive(child_pid)) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not alive(zygote_pid) and not alive(child_pid)
+        # an idle child stops at once: it doesn't sit out the drain timeout
+        assert time.monotonic() - t < child.DRAIN_SECONDS
+    finally:
+        s.stop()
+
+
+def test_port_in_use_exits_with_the_stock_message(project):
+    import socket
+
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        s = Server(project)
+        s.port = busy.getsockname()[1]
+        with pytest.raises(AssertionError):
+            s.start()
+        try:
+            assert s.proc.wait(10) != 0
+            assert "That port is already in use." in s.output()
+        finally:
+            s.stop()
+
+
+def test_a_runserver_with_its_own_server_stops_with_a_clear_message(project):
+    # Like daphne's runserver: not a socketserver, so dj-dev can't hand it the socket.
+    commands = project / "ownserver/management/commands"
+    commands.mkdir(parents=True)
+    for d in (project / "ownserver", project / "ownserver/management", commands):
+        (d / "__init__.py").write_text("")
+    (commands / "runserver.py").write_text(
+        "from django.core.management.commands.runserver import Command as Base\n\n\n"
+        "class OwnServer:\n    pass\n\n\n"
+        "class Command(Base):\n    server_cls = OwnServer\n"
+    )
+    edit(project / "example_project/settings.py", "INSTALLED_APPS = [", 'INSTALLED_APPS = [\n    "ownserver",')
+    s = Server(project)
+    try:
+        with pytest.raises(AssertionError, match="server exited with 1"):
+            s.start()
+        out = s.output()
+        assert "the runserver command from 'ownserver' uses its own server" in out
+        assert "Use `manage.py runserver`" in out
+        assert "waiting for a change" not in out
+    finally:
+        s.stop()
+
+
+def test_no_preload_mode_still_reloads(project):
+    with Server(project, extra=["--no-preload"]) as s:
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(s.port, "/", lambda st, b: b == "v2")
+
+
+if sys.platform == "darwin":
+
+    def test_children_are_forked_not_spawned(server):
+        # the child's parent is the zygote, not the supervisor
+        import subprocess
+
+        child = int(pid(server))
+        ppid = int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(child)]).strip())
+        assert ppid == server.zygote()["pid"]

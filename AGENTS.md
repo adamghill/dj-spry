@@ -1,0 +1,80 @@
+# AGENTS.md
+
+dj-dev is a Django dev server: a supervisor watches files, a single-threaded *zygote* holds
+framework/library imports and the listening socket, and each reload forks a *server child* that
+runs the project's real `runserver --noreload`. **The rule: behave like stock runserver**, only
+faster. Anything we can't prove safe to preload stays out of the zygote.
+
+## Commands
+
+```bash
+uv venv && uv pip install -e . "django==6.1.*" pytest watchfiles django-watchfiles django-browser-reload djangorestframework django-ninja ruff
+env -u PYTHONDONTWRITEBYTECODE .venv/bin/python -m pytest -q   # ~29s, starts real servers
+.venv/bin/python bench/reload.py --rounds 10                     # reload latency vs stock
+.venv/bin/ruff check src tests bench example && .venv/bin/ruff format src tests bench example
+cd example && ../.venv/bin/python manage.py dev            # try it by hand
+```
+
+Tests copy `example/` to a temp dir and edit files there; never edit `example/` from a test.
+They set `XDG_CACHE_HOME` so the preload cache doesn't touch `~/.cache`.
+
+## Invariants
+
+- **The zygote stays single-threaded and never calls `django.setup()`.** `fork()` copies only the
+  calling thread; project models can only be imported after setup. Anything that starts a thread
+  is excluded, and the zygote restarts (exit code 3) if one slips in.
+- **The zygote never runs an import that fails.** Candidates are imported in a throwaway fork
+  first (`preload.probe`); only clean ones are imported in the zygote. Cached modules skip the
+  probe, so a failure among them marks the module bad and restarts the zygote.
+- **Only library modules are candidates** (files under stdlib/site-packages). Project code is what
+  changes between reloads.
+- **Every file the zygote has loaded is pinned.** A change to one restarts the zygote, whatever
+  imported it (libraries import `settings.py` early).
+- **The supervisor binds the listening socket; zygotes and children inherit it.** Nothing
+  else may close it for good, so connections made during any reload wait in the backlog.
+- **The child runs the project's own runserver command.** Don't reimplement checks, banners or
+  static serving; change only the server class (`child.inherited_server_cls`). Django puts
+  `ThreadingMixIn` first in that class's MRO, so override only methods it doesn't define.
+- **A replaced child drains; it isn't killed.** The zygote SIGTERMs it and forks the next one
+  at once. The old child stops accepting, finishes requests in progress and exits.
+- **Bad-module verdicts are cached only for failures of the library's own.** A failure blamed
+  on a project file (`preload.blame`, `preload.settings_blame`) lasts until that file changes:
+  it is pinned, and the supervisor deletes the session state when it restarts the zygote.
+- **Change classification mirrors stock** (`supervisor.plan`): imported modules restart, files
+  registered by `autoreload_started` receivers go to the child, which sends `file_changed` and
+  asks the zygote for a replacement (request pipe) if no receiver handles them. Other files are
+  ignored while serving. Paths go back to the child as the receiver registered them, not as
+  realpaths: receivers compare paths.
+- **Some libraries are never preloaded** (`preload.NEVER_PRELOAD`): their import-time state
+  must be new in each child (django-browser-reload's `version_id`), or they break when forked
+  (debugpy: `listen()` in a child crashes).
+- **A runserver whose server isn't a socketserver is refused** (`child.unsupported`): the child
+  exits with `state.EXIT_UNSUPPORTED`, and the zygote and supervisor pass it on and stop.
+- The supervisor may use threads (watchfiles does). Communication is one-line commands on a pipe
+  plus atomically written JSON files in the state dir (`state.py`).
+
+## Mutation checks done
+
+- Ignoring pinned files in `plan` -> `test_editing_settings_preloaded_by_a_library_restarts_the_zygote` fails.
+- Restarting on template changes -> `test_editing_a_template_does_not_restart` fails (checked
+  before templates went through `file_changed`; not rechecked since).
+- `test_requests_during_a_reload_wait_instead_of_failing` is weaker than its name: the mutation
+  tried (child binds its own socket) broke startup instead.
+- Child keeps SIG_DFL for SIGTERM (no drain) -> `test_a_request_in_flight_during_a_reload_finishes` fails.
+- Not counting a connection as busy from accept -> `test_requests_during_a_reload_wait_instead_of_failing`
+  fails with a connection reset, but only about 2 runs in 5: it is a race.
+- No zygote-death watcher in the child -> `test_child_exits_when_the_zygote_dies` fails.
+- Not closing idle pending connections at fork -> `test_an_idle_connection_does_not_get_the_503_meant_for_requests` fails.
+- No `sys.modules` rollback after a failed probe import -> `test_probe_does_not_pass_submodules_a_failed_import_left_behind` fails.
+- No `settings_blame` -> `test_probe_blames_broken_settings_even_when_a_library_hides_the_error`
+  and `test_broken_settings_do_not_keep_libraries_out_for_good` fail.
+- Zygote keeps the stock-looking `sys.argv` unset -> `test_server_sees_stock_argv` fails.
+- Streaming responses counted as busy -> `test_python_edit_ends_the_event_stream_at_once_and_changes_the_version` fails.
+- `django_browser_reload` dropped from `NEVER_PRELOAD` -> the same test fails (same version after a reload).
+- No `autoreload_started` in the child -> the browser-reload and template tests fail.
+- Zygote ignores `EXIT_UNSUPPORTED` -> `test_a_runserver_with_its_own_server_stops_with_a_clear_message` fails.
+- debugpy preloaded -> `debugpy.listen` crashes the child after a reload (checked by hand: no
+  debugpy in the test dependencies).
+- Child never asks for a reload on an unhandled file -> `test_a_watched_file_no_receiver_handles_restarts_the_server` fails.
+- SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
+  SIGTERM (from the pipe closing) usually coalesces with the first.

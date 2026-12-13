@@ -1,0 +1,349 @@
+"""The supervisor: watches files and tells the zygote what each change needs.
+
+* a file the zygote has loaded changed (a library, or ``settings.py`` when a
+  library imported it early)  -> start a new zygote, then a new child
+* a Python module the server child imported changed -> fork a new child
+* a file Django's ``autoreload_started`` receivers watch changed (templates,
+  translations, a library's own) -> the child sends ``file_changed`` for it, as
+  stock does; it asks for a restart if no receiver handles it
+
+The supervisor may use threads (watchfiles does); the zygote may not.
+"""
+
+import argparse
+import fnmatch
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import PurePosixPath
+
+from dj_dev import preload, state
+
+WATCH_STEP_MS = 20
+
+IGNORED_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".tox",
+    ".nox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".hypothesis",
+}
+
+
+def log(msg):
+    print(f"dj-dev: {msg}", file=sys.stderr, flush=True)
+
+
+def glob_match(rel, pattern):
+    """Whether ``rel`` (a relative path) is one ``Path.glob(pattern)`` would yield."""
+    if hasattr(PurePosixPath, "full_match"):  # Python 3.13+
+        return PurePosixPath(rel).full_match(pattern)
+    return segments_match(rel.split("/"), pattern.split("/"))
+
+
+def segments_match(parts, pats):
+    """``glob_match`` before Python 3.13: ``**`` is any number of segments, else fnmatch per segment."""
+    if not pats:
+        return not parts
+    if pats[0] == "**":
+        return any(segments_match(parts[i:], pats[1:]) for i in range(len(parts) + 1))
+    return bool(parts) and fnmatch.fnmatchcase(parts[0], pats[0]) and segments_match(parts[1:], pats[1:])
+
+
+def watched_as(path, watch):
+    """``path`` as the ``autoreload_started`` receiver that watches it registered it, else None."""
+    for registered, real in watch.get("files", []):
+        if path == real:
+            return registered
+    for registered, real, globs in watch.get("globs", []):
+        if path.startswith(real + os.sep):
+            rel = os.path.relpath(path, real).replace(os.sep, "/")
+            if any(glob_match(rel, g) for g in globs):
+                return os.path.join(registered, rel)
+    return None
+
+
+def plan(paths, *, pinned, child_files, watch, child_ready):
+    """What to do about changed ``paths``: ``(action, detail)`` or ``(None, None)``.
+
+    * "zygote" / "child", with the path that decided it: a file the zygote loaded, or a
+      module the child imported (any ``.py`` when the child is not up, as stock watches
+      the files whose import failed).
+    * "changed", with the paths as registered: files ``autoreload_started`` receivers
+      watch (Django's templates and translations among them). The child sends
+      ``file_changed`` for each, as stock does, and asks for a restart if no receiver
+      handles one.
+    * anything else is ignored, as stock ignores files it doesn't watch.
+    """
+    paths = sorted(paths)
+    for p in paths:
+        if p in pinned:
+            return "zygote", p
+    for p in paths:
+        if p.endswith(".py") and (not child_ready or p in child_files):
+            return "child", p
+        if p.endswith(".mo") and not child_ready:
+            return "child", p
+    if child_ready:
+        changed = [r for p in paths if (r := watched_as(p, watch))]
+        if changed:
+            return "changed", changed
+    return None, None
+
+
+class Watcher:
+    """Yields sets of changed real paths, at least once a second.
+
+    Project files come from watchfiles when installed (OS events), else from stat
+    polling. Library files outside the project (site-packages) are stat-polled.
+    """
+
+    def __init__(self, project_dir, external_files):
+        self.project_dir = project_dir
+        self.external_files = external_files  # callable -> iterable of paths
+        self.mtimes = {}
+        try:
+            import watchfiles
+        except ImportError:
+            watchfiles = None
+        self.watchfiles = watchfiles
+        self.kind = "watchfiles" if watchfiles else "stat polling"
+
+    def _stat(self, paths):
+        changed = set()
+        for p in paths:
+            try:
+                m = os.stat(p).st_mtime_ns
+            except OSError:
+                m = None
+            old = self.mtimes.get(p, m)
+            self.mtimes[p] = m
+            if old != m:
+                changed.add(p)
+        return changed
+
+    def _project_files(self):
+        for root, dirs, files in os.walk(self.project_dir):
+            dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+            for f in files:
+                yield os.path.realpath(os.path.join(root, f))
+
+    def __iter__(self):
+        if self.watchfiles:
+            # A batch is yielded once ``step`` ms pass with no new event, so detection takes
+            # about two steps: 50 (the default) measured ~100 ms on macOS, 20 measured ~40.
+            # Saves split across steps cost an extra fork, which is cheap here.
+            for changes in self.watchfiles.watch(
+                self.project_dir, step=WATCH_STEP_MS, rust_timeout=1000, yield_on_timeout=True, raise_interrupt=True
+            ):
+                yield {os.path.realpath(p) for _, p in changes} | self._stat(self.external_files())
+        else:
+            self._stat(self._project_files())
+            while True:
+                time.sleep(0.5)
+                yield self._stat(self._project_files()) | self._stat(self.external_files())
+
+
+class Supervisor:
+    def __init__(
+        self,
+        project_dir,
+        state_dir,
+        runserver_args,
+        sock,
+        *,
+        argv0="manage.py",
+        pythonpath=None,
+        no_preload=False,
+        exclude=(),
+    ):
+        self.project_dir = project_dir
+        self.state_dir = state_dir
+        self.runserver_args = runserver_args
+        # Bound once, here: a zygote restart never closes it, so connections made
+        # meanwhile wait in the backlog instead of being refused or reset.
+        self.sock = sock
+        self.argv0 = argv0
+        self.pythonpath = pythonpath
+        self.no_preload = no_preload
+        self.exclude = list(exclude)
+        self.zygote = None
+        self.cmd_w = None
+        self.started_zygote_at = None
+        self.learned = None
+        self.site_roots = preload.site_roots()
+
+    # -- talking to the zygote -------------------------------------------------
+
+    def start_zygote(self):
+        r, w = os.pipe()
+        args = [sys.executable, "-m", "dj_dev.zygote", "--project-dir", self.project_dir]
+        args += ["--state-dir", self.state_dir, "--cmd-fd", str(r), "--sock-fd", str(self.sock.fileno())]
+        args += ["--argv0", self.argv0]
+        args += ["--no-preload"] if self.no_preload else []
+        args += [f"--pythonpath={self.pythonpath}"] if self.pythonpath else []
+        args += [f"--exclude={e}" for e in self.exclude]
+        fds = (r, self.sock.fileno())
+        self.zygote = subprocess.Popen([*args, "--", *self.runserver_args], pass_fds=fds, cwd=self.project_dir)
+        os.close(r)
+        self.cmd_w = w
+        self.started_zygote_at = time.time()
+
+    def send(self, line):
+        try:
+            os.write(self.cmd_w, f"{line}\n".encode())
+        except (BrokenPipeError, OSError):
+            pass  # housekeeping notices the dead zygote
+
+    def stop_zygote(self):
+        if self.zygote is None:
+            return
+        self.send("exit")
+        os.close(self.cmd_w)
+        try:
+            self.zygote.wait(5)
+        except subprocess.TimeoutExpired:
+            self.zygote.kill()
+            self.zygote.wait()
+        self.zygote = None
+
+    def restart_zygote(self, ts, fresh=False):
+        """``fresh``: a pinned file changed, so modules kept out because of it get another try."""
+        self.stop_zygote()
+        for name in (state.ZYGOTE, state.CHILD_PID, *([state.SESSION] if fresh else [])):
+            try:
+                os.unlink(os.path.join(self.state_dir, name))
+            except FileNotFoundError:
+                pass
+        self.start_zygote()
+        self.send(f"fork {ts}")
+
+    # -- state -----------------------------------------------------------------
+
+    def external_files(self):
+        """Library files the zygote or the child loaded, outside the project: stat-polled."""
+        files = set((state.read_json(self.state_dir, state.ZYGOTE) or {}).get("pinned", []))
+        rep = state.read_json(self.state_dir, state.CHILD_REPORT) or {}
+        files.update(f for _, f in rep.get("modules", []) if f)
+        outside = [
+            f for f in files if preload.under(f, self.site_roots) and not f.startswith(self.project_dir + os.sep)
+        ]
+        # files autoreload_started receivers watch, wherever they are
+        watched = (real for _, real in rep.get("watch", {}).get("files", []))
+        return [*outside, *(f for f in watched if not f.startswith(self.project_dir + os.sep))]
+
+    def housekeeping(self):
+        code = self.zygote.poll()
+        if code is not None:
+            if code == 3:
+                log("restarting the zygote")
+            elif code == state.EXIT_UNSUPPORTED:
+                raise SystemExit(1)  # the child said why
+            elif state.read_json(self.state_dir, state.ZYGOTE) is None:
+                raise SystemExit(code)  # it never got going
+            else:
+                log(f"zygote exited unexpectedly (code {code}); restarting it")
+            self.zygote = None
+            os.close(self.cmd_w)
+            self.restart_zygote(time.time())
+            return
+        rep = state.read_json(self.state_dir, state.CHILD_REPORT)
+        if rep and rep["pid"] != self.learned:
+            self.learned = rep["pid"]
+            self.send("learn")
+
+    def on_changes(self, paths, ts):
+        z = state.read_json(self.state_dir, state.ZYGOTE) or {}
+        rep = state.read_json(self.state_dir, state.CHILD_REPORT) or {}
+        current = (state.read_json(self.state_dir, state.CHILD_PID) or {}).get("pid")
+        action, path = plan(
+            paths,
+            pinned=set(z.get("pinned", [])),
+            child_files={f for _, f in rep.get("modules", []) if f},
+            watch=rep.get("watch", {}),
+            child_ready=bool(current) and rep.get("pid") == current,
+        )
+        if action == "changed":
+            self.send(f"changed {json.dumps(path)}")  # the child logs if it needs replacing
+            return
+        if action is None:
+            return
+        shown = os.path.relpath(path, self.project_dir)
+        if action == "zygote":
+            log(f"{shown} changed, reloading (it is preloaded: starting a new zygote)")
+            self.restart_zygote(ts, fresh=True)
+        elif action == "child":
+            log(f"{shown} changed, reloading")
+            self.send(f"fork {ts}")
+
+    def run(self):
+        watcher = Watcher(self.project_dir, self.external_files)
+        log(f"watching {self.project_dir} with {watcher.kind}")
+        self.start_zygote()
+        self.send(f"fork {time.time()}")
+        for changed in watcher:
+            ts = time.time()
+            self.housekeeping()
+            if changed:
+                self.on_changes(changed, ts)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="python -m dj_dev",
+        description="Django dev server that forks each reload from a process with the framework already imported.",
+    )
+    p.add_argument("--project-dir", default=os.getcwd(), help="directory containing manage.py (default: cwd)")
+    p.add_argument("--state-dir", help="where processes exchange state (default: a temp dir)")
+    p.add_argument("--no-preload", action="store_true", help="fork from a bare interpreter")
+    p.add_argument("--exclude", action="append", default=[], help="module (and submodules) never to preload")
+    p.add_argument("--argv0", default="manage.py", help=argparse.SUPPRESS)
+    p.add_argument("runserver_args", nargs=argparse.REMAINDER, help="arguments for runserver, after --")
+    ns = p.parse_args(sys.argv[1:] if argv is None else argv)
+    args = ns.runserver_args[1:] if ns.runserver_args[:1] == ["--"] else ns.runserver_args
+    project_dir = os.path.realpath(ns.project_dir)
+    if not os.environ.get("DJANGO_SETTINGS_MODULE"):
+        raise SystemExit("dj-dev: set DJANGO_SETTINGS_MODULE (or run `manage.py dev`)")
+    if not hasattr(os, "fork"):
+        log("os.fork() is not available here; running the stock runserver")
+        code = "from django.core.management import execute_from_command_line as e; import sys; e(sys.argv)"
+        raise SystemExit(subprocess.call([sys.executable, "-c", code, "runserver", *args], cwd=project_dir))
+    from dj_dev.zygote import bind, listen_address
+
+    addr, port, ipv6, pythonpath = listen_address(args)
+    sock = bind(addr, port, ipv6)
+    state_dir = ns.state_dir or tempfile.mkdtemp(prefix="dj-dev-")
+    os.makedirs(state_dir, exist_ok=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # clean up the zygote and child
+    sup = Supervisor(
+        project_dir,
+        state_dir,
+        args,
+        sock,
+        argv0=ns.argv0,
+        pythonpath=pythonpath,
+        no_preload=ns.no_preload,
+        exclude=ns.exclude,
+    )
+    try:
+        sup.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        sup.stop_zygote()
+        sock.close()
+        if not ns.state_dir:
+            shutil.rmtree(state_dir, ignore_errors=True)
