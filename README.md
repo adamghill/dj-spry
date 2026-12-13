@@ -57,7 +57,7 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
   modules (stdlib or site-packages, never project code) are imported in a throwaway fork first;
   only the ones that import cleanly before `django.setup()` and start no thread are then imported
   in the zygote. A failed import can leave registrations behind, so the zygote never runs one.
-  What was learned is cached in `~/.cache/dj-spry/` for the next start.
+  What was learned is cached for the next start (see "Cache" below).
 * **Changes are classified like stock does.** A module the child imported -> new child. Any
   file the *zygote* has loaded -> new zygote. That covers `settings.py` when a library reads
   settings at import time (django-ninja does). Files watched through Django's autoreload
@@ -95,6 +95,17 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
   migration files (names, sizes, mtimes), the rows in `django_migrations`, and the default
   database, `INSTALLED_APPS`, `AUTH_USER_MODEL` and `MIGRATION_MODULES` settings. Skipped only
   after a check that found nothing to report, so the warning shows exactly when stock shows it.
+
+## Cache
+
+What dj-spry learns (modules worth preloading, URL lookups, the last clean migrations check)
+is kept in `.dj_spry_cache/` in the project, like `.pytest_cache/`: a few small JSON files per
+interpreter, so two virtualenvs on one project don't share. The folder holds its own
+`.gitignore` (`*`), so it is never committed, and a `CACHEDIR.TAG`, so backup tools skip it.
+Delete it any time; dj-spry relearns on the next start. If the project directory isn't
+writable, the cache goes to `~/.cache/dj-spry/` (`$XDG_CACHE_HOME`) instead. dj-spry's file
+watcher ignores the folder, and its state directory, even if a receiver watches the whole
+project.
 
 ## Environment files
 

@@ -40,6 +40,7 @@ IGNORED_DIRS = {
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
+    ".dj_spry_cache",  # written while serving: never a change
     ".hypothesis",
 }
 
@@ -123,8 +124,10 @@ class Watcher:
     polling. Library files outside the project (site-packages) are stat-polled.
     """
 
-    def __init__(self, project_dir, external_files, extra=()):
+    def __init__(self, project_dir, external_files, extra=(), state_dir=None):
         self.project_dir = project_dir
+        # dj-spry's own files, written while serving, are never changes
+        self.own = [os.path.realpath(state_dir)] if state_dir else []
         self.external_files = external_files  # callable -> iterable of paths
         # --watch paths outside the project: OS events if they exist now, else polled.
         outside = [p for p in extra if not under_any(p, [project_dir])]
@@ -153,7 +156,7 @@ class Watcher:
 
     def _project_files(self):
         for root, dirs, files in os.walk(self.project_dir):
-            dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+            dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and os.path.join(root, d) not in self.own]
             for f in files:
                 yield os.path.realpath(os.path.join(root, f))
 
@@ -166,6 +169,10 @@ class Watcher:
             for changes in self.watchfiles.watch(
                 self.project_dir,
                 *self.extra_watched,
+                watch_filter=self.watchfiles.DefaultFilter(
+                    ignore_dirs=sorted({*self.watchfiles.DefaultFilter.ignore_dirs, *IGNORED_DIRS}),
+                    ignore_paths=self.own,
+                ),
                 step=WATCH_STEP_MS,
                 rust_timeout=1000,
                 yield_on_timeout=True,
@@ -349,7 +356,7 @@ class Supervisor:
             self.send(f"fork {ts}")
 
     def run(self):
-        watcher = Watcher(self.project_dir, self.external_files, self.watch)
+        watcher = Watcher(self.project_dir, self.external_files, self.watch, state_dir=self.state_dir)
         log(f"watching {self.project_dir} with {watcher.kind}")
         if self.watch:
             log("also watching " + ", ".join(os.path.relpath(w, self.project_dir) for w in self.watch))

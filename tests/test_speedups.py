@@ -1,9 +1,11 @@
 import json
+import os
+from pathlib import Path
 
 import pytest
 from django.utils.regex_helper import normalize
 
-from dj_spry.speedups import UrlMemo
+from dj_spry.speedups import CACHE_DIR, UrlMemo, cache_path, write_json
 
 PATTERNS = [
     r"^admin/shop/item/(?P<object_id>.+)/change/\Z",
@@ -74,3 +76,28 @@ def test_url_memo_ignores_a_file_from_another_django_version(path):
 def test_url_memo_survives_a_corrupt_file(path):
     path.write_text("{not json")
     assert UrlMemo(str(path), normalize, "6.1")(PATTERNS[0]) == normalize(PATTERNS[0])
+
+
+def test_cache_goes_in_the_project(tmp_path):
+    path = cache_path(str(tmp_path), "-urls.json")
+    assert os.path.dirname(path) == str(tmp_path / CACHE_DIR)
+    write_json(path, {"a": 1})
+    assert json.loads(Path(path).read_text()) == {"a": 1}
+    assert (tmp_path / CACHE_DIR / ".gitignore").read_text().splitlines()[-1] == "*"
+    assert (tmp_path / CACHE_DIR / "CACHEDIR.TAG").exists()
+
+
+def test_cache_falls_back_to_the_home_cache_when_the_project_is_read_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "home-cache"))
+    project = tmp_path / "proj"
+    project.mkdir()
+    project.chmod(0o555)
+    try:
+        path = cache_path(str(project), ".json")
+        write_json(path, {"a": 1})
+    finally:
+        project.chmod(0o755)
+    assert path.startswith(str(tmp_path / "home-cache" / "dj-spry") + os.sep)
+    assert json.loads(Path(path).read_text()) == {"a": 1}
+    assert not (tmp_path / "home-cache" / "dj-spry" / ".gitignore").exists()  # markers only in projects
+    assert not (project / CACHE_DIR).exists()

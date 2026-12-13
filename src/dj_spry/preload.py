@@ -271,11 +271,6 @@ class Cache:
 
     def save(self, modules, bad):
         self.modules, self.bad = list(modules), sorted(set(bad))
-        try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            tmp = f"{self.path}.{os.getpid()}"
-            with open(tmp, "w") as f:
-                json.dump({"env": self.env, "modules": self.modules, "bad": self.bad}, f)
-            os.replace(tmp, self.path)
-        except OSError:
-            pass
+        from dj_spry.speedups import write_json
+
+        write_json(self.path, {"env": self.env, "modules": self.modules, "bad": self.bad})

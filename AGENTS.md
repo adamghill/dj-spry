@@ -9,14 +9,15 @@ faster. Anything we can't prove safe to preload stays out of the zygote.
 
 ```bash
 uv venv && uv pip install -e . "django==6.1.*" pytest watchfiles django-watchfiles django-browser-reload djangorestframework django-ninja ruff
-env -u PYTHONDONTWRITEBYTECODE .venv/bin/python -m pytest -q   # ~29s, starts real servers
+env -u PYTHONDONTWRITEBYTECODE .venv/bin/python -m pytest -q   # ~60s, starts real servers
 .venv/bin/python bench/reload.py --rounds 10                     # reload latency vs stock
 .venv/bin/ruff check src tests bench example && .venv/bin/ruff format src tests bench example
 cd example && ../.venv/bin/python manage.py dev            # try it by hand
 ```
 
 Tests copy `example/` to a temp dir and edit files there; never edit `example/` from a test.
-They set `XDG_CACHE_HOME` so the preload cache doesn't touch `~/.cache`.
+The cache goes in the copy's `.dj_spry_cache/`; they also set `XDG_CACHE_HOME` so the fallback
+never touches `~/.cache`.
 
 ## Invariants
 
@@ -86,6 +87,8 @@ They set `XDG_CACHE_HOME` so the preload cache doesn't touch `~/.cache`.
   debugpy in the test dependencies).
 - Dotenv files not restarting the zygote -> `test_dotenv_edits_restart_with_new_settings` fails.
 - `--watch` paths ignored in `plan` -> `test_watch_option_restarts_on_files_outside_the_project` fails.
+- `.dj_spry_cache` not ignored by the watcher -> `test_cache_writes_are_not_changes_even_when_the_project_watches_everything`
+  fails (a restart loop). That test also caught the state dir being watched when inside the project.
 - No `check_packages` in the supervisor loop -> `test_installing_a_package_starts_a_fresh_zygote` fails.
 - URL memo handing out its stored lists -> `test_url_memo_hands_out_fresh_objects` fails.
 - Migrations key ignoring `django_migrations` rows -> `test_migration_check_is_skipped_only_while_nothing_changed`

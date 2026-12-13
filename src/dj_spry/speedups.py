@@ -19,17 +19,48 @@ import os
 import sys
 import threading
 
+CACHE_DIR = ".dj_spry_cache"  # in the project, like .pytest_cache; never committed or backed up
+_MARKERS = {
+    ".gitignore": "# Created by dj-spry automatically.\n*\n",
+    "CACHEDIR.TAG": (
+        "Signature: 8a477f597d28d172789f06886806bc55\n"
+        "# This file is a cache directory tag created by dj-spry.\n"
+        "# For information about cache directory tags, see https://bford.info/cachedir/\n"
+    ),
+}
+
 
 def cache_path(project_dir, name):
-    """A file in the per-project cache directory (next to the preload cache)."""
+    """A cache file for this project and interpreter (two virtualenvs on one project don't share).
+
+    In ``.dj_spry_cache/`` in the project; in ``~/.cache/dj-spry/`` (``$XDG_CACHE_HOME``)
+    if the project directory isn't writable.
+    """
+    exe = hashlib.sha1(sys.executable.encode()).hexdigest()[:16]
+    if os.access(project_dir, os.W_OK):
+        return os.path.join(project_dir, CACHE_DIR, f"{exe}{name}")
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     key = hashlib.sha1(f"{os.path.realpath(project_dir)}|{sys.executable}".encode()).hexdigest()[:16]
     return os.path.join(base, "dj-spry", f"{key}{name}")
 
 
-def _write_json(path, data):
+def _prepare(directory):
+    """Create the cache directory; in a project, its markers first, so git never sees a cache file."""
+    os.makedirs(directory, exist_ok=True)
+    if os.path.basename(directory) != CACHE_DIR:
+        return
+    for name, text in _MARKERS.items():
+        try:
+            with open(os.path.join(directory, name), "x") as f:
+                f.write(text)
+        except FileExistsError:
+            pass
+
+
+def write_json(path, data):
+    """Write atomically; errors are ignored (a cache that can't be written is just not used)."""
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        _prepare(os.path.dirname(path))
         tmp = f"{path}.{os.getpid()}.{threading.get_ident()}"
         with open(tmp, "w") as f:
             json.dump(data, f)
@@ -79,7 +110,7 @@ class UrlMemo:
                 return
             self.dirty = False
             data = {"django": self.version, "patterns": dict(self.used)}
-        _write_json(self.path, data)
+        write_json(self.path, data)
 
 
 url_memo = None
@@ -182,6 +213,6 @@ class MigrationCheckCache:
             finally:
                 stdout.write = original_write
             if key is not None and not wrote:
-                _write_json(self.path, {"clean": key})
+                write_json(self.path, {"clean": key})
 
         cmd.check_migrations = check_migrations

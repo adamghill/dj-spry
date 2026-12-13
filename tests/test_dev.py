@@ -209,7 +209,7 @@ def test_broken_settings_do_not_keep_libraries_out_for_good(server, project):
     edit(settings, 'GREETING = "hello" +', 'GREETING = "bonjour"')
     wait_for(server.port, "/greeting/", lambda s, b: b == "bonjour")
     wait_learned(server)  # ninja is preloaded again
-    (cache,) = glob.glob(os.path.join(server.cache_dir, "dj-spry", "[0-9a-f]" * 16 + ".json"))
+    (cache,) = glob.glob(os.path.join(server.cache_dir, "[0-9a-f]" * 16 + ".json"))
     with open(cache) as f:
         assert not [m for m in json.load(f)["bad"] if m.split(".")[0] in ("ninja", "rest_framework")]
 
@@ -302,7 +302,7 @@ def test_url_lookups_are_memoized_across_reloads(server, project):
     status, body = get(server.port, "/admin/login/")
     assert status == 200 and 'action="/admin/login/"' in body
     deadline = time.monotonic() + 5  # saved just after the response
-    while not (memo := glob.glob(os.path.join(server.cache_dir, "dj-spry", "*-urls.json"))):
+    while not (memo := glob.glob(os.path.join(server.cache_dir, "*-urls.json"))):
         assert time.monotonic() < deadline, "no URL memo saved after a request that reversed URLs"
         time.sleep(0.02)
     patterns = json.loads(Path(memo[0]).read_text())["patterns"]
@@ -399,6 +399,40 @@ def test_watch_option_restarts_on_files_outside_the_project(project, tmp_path):
         wait_for(s.port, "/greeting/", lambda st, b: b == "shared-edited")
         missing.write_text("created\n")  # missing at start: polled
         wait_for(s.port, "/greeting/", lambda st, b: b == "created")
+
+
+def test_cache_lives_in_the_project_and_is_never_committed(server, project):
+    wait_learned(server)
+    cache = project / ".dj_spry_cache"
+    assert (cache / "CACHEDIR.TAG").read_text().startswith("Signature: 8a477f597d28d172789f06886806bc55")
+    assert glob.glob(str(cache / "*.json"))
+    assert not (project / ".cache-home").exists()  # the fallback wasn't used
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert ".dj_spry_cache" not in status.stdout
+    assert "shop/views.py" in status.stdout  # git does see the project
+
+
+def test_cache_writes_are_not_changes_even_when_the_project_watches_everything(project):
+    # A receiver watching the whole project: the cache written while serving must not count.
+    with open(project / "shop/apps.py", "a") as f:
+        f.write(
+            "\n\ndef watch_all(sender, **kwargs):\n"
+            "    sender.watch_dir(Path(__file__).resolve().parent.parent, '**/*.json')\n\n\n"
+            "autoreload_started.connect(watch_all)\n"
+        )
+    with Server(project) as s:
+        wait_learned(s)
+        assert get(s.port, "/admin/login/")[0] == 200  # saves the URL memo
+        first = pid(s)
+        time.sleep(3)
+        assert pid(s) == first, s.output()
 
 
 def test_sigterm_stops_every_process(project):

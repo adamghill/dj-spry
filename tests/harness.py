@@ -60,20 +60,20 @@ def edit(path, old, new):
 
 
 class Server:
-    def __init__(self, project, mode="dj-spry", cache_dir=None, extra=()):
+    def __init__(self, project, mode="dj-spry", extra=()):
         assert mode in MODES
         self.project, self.mode = Path(project), mode
         self.state_dir = self.project / ".dj-spry-state"
         self.log_path = self.project / f"server-{mode}.log"
         self.port = free_port()
-        self.cache_dir = cache_dir or str(self.project / ".cache")
+        self.cache_dir = str(self.project / ".dj_spry_cache")
         self.extra = list(extra)
 
     def start(self):
         env = dict(os.environ)
         env.pop("PYTHONDONTWRITEBYTECODE", None)
         env["DJANGO_SETTINGS_MODULE"] = "example_project.settings"
-        env["XDG_CACHE_HOME"] = self.cache_dir
+        env["XDG_CACHE_HOME"] = str(self.project / ".cache-home")  # the fallback: never ~/.cache
         env["PYTHONUNBUFFERED"] = "1"
         addr = f"127.0.0.1:{self.port}"
         if self.mode == "dj-spry":
