@@ -25,6 +25,7 @@ from pathlib import PurePosixPath
 from dj_dev import preload, state
 
 WATCH_STEP_MS = 20
+PACKAGES_SETTLE_SECONDS = 1.0  # site-packages unchanged this long: the install is done
 
 IGNORED_DIRS = {
     ".git",
@@ -185,6 +186,29 @@ class Supervisor:
         self.started_zygote_at = None
         self.learned = None
         self.site_roots = preload.site_roots()
+        self.packages = preload.environment()
+        self.packages_changed_at = None
+
+    # -- installed packages ------------------------------------------------------
+
+    def check_packages(self, ts):
+        """Start a fresh zygote once a pip install, upgrade or uninstall has settled.
+
+        Stock picks those up on its next restart: it is a new interpreter. A zygote doesn't:
+        it read ``.pth`` files (editable installs) when it started, and the libraries it
+        preloaded already decided whether optional packages exist (DRF's ``compat`` tries
+        ``import markdown``). Installs add or remove entries at the top of site-packages
+        (``*.dist-info``, ``*.pth``), which changes the directory's mtime.
+        """
+        env = preload.environment()
+        now = time.monotonic()
+        if env != self.packages:
+            self.packages, self.packages_changed_at = env, now  # wait for the install to finish
+            return
+        if self.packages_changed_at is not None and now - self.packages_changed_at >= PACKAGES_SETTLE_SECONDS:
+            self.packages_changed_at = None
+            log("installed packages changed, reloading (starting a new zygote)")
+            self.restart_zygote(ts, fresh=True)
 
     # -- talking to the zygote -------------------------------------------------
 
@@ -297,6 +321,7 @@ class Supervisor:
         for changed in watcher:
             ts = time.time()
             self.housekeeping()
+            self.check_packages(ts)
             if changed:
                 self.on_changes(changed, ts)
 

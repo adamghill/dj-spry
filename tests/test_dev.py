@@ -341,6 +341,30 @@ def test_migration_check_is_skipped_only_while_nothing_changed(project):
         assert s.output().count(notice) == 3
 
 
+def test_installing_a_package_starts_a_fresh_zygote(project, tmp_path):
+    # What an editable install adds: a .pth file. Only a new interpreter reads it, as under
+    # stock, where the next restart is one.
+    import sysconfig
+
+    (tmp_path / "pkgs").mkdir()
+    (tmp_path / "pkgs/djdev_pth_probe.py").write_text("VALUE = 'installed'\n")
+    with open(project / "shop/views.py", "a") as f:
+        f.write(
+            "\n\ndef probe(request):\n    try:\n        import djdev_pth_probe\n    except ImportError:\n"
+            "        return HttpResponse('missing')\n    return HttpResponse(djdev_pth_probe.VALUE)\n"
+        )
+    edit(project / "example_project/urls.py", "urlpatterns = [", 'urlpatterns = [\n    path("probe/", views.probe),')
+    pth = Path(sysconfig.get_paths()["purelib"]) / "zz_djdev_test_probe.pth"
+    try:
+        with Server(project) as s:
+            assert get(s.port, "/probe/") == (200, "missing")
+            pth.write_text(f"{tmp_path / 'pkgs'}\n")
+            wait_for(s.port, "/probe/", lambda st, b: b == "installed", timeout=15)
+            assert "installed packages changed" in s.output()
+    finally:
+        pth.unlink(missing_ok=True)
+
+
 def test_sigterm_stops_every_process(project):
     s = Server(project).start()
     try:
