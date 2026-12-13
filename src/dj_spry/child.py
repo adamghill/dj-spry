@@ -320,7 +320,8 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
             autoreload.autoreload_started.send(sender=reloader)
         report(state_dir, started, inherited, migration_check_skipped=migrations.skipped)
         took = (time.time() - (saved or started)) * 1000
-        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after the save", flush=True)
+        since = "the save" if saved else "starting"
+        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after {since}", flush=True)
 
     cmd.on_bind = on_bind
     cmd.run_from_argv([sys.argv[0], "runserver", *runserver_args, "--noreload"])

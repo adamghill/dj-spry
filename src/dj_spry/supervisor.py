@@ -27,7 +27,7 @@ from pathlib import PurePosixPath
 
 from dj_spry import preload, state
 
-WATCH_STEP_MS = 20
+WATCH_STEP_MS = 5
 OBJC_ADDED = "DJ_SPRY_SET_OBJC_FORK_SAFETY"  # dj-spry, not the user, set OBJC_DISABLE_INITIALIZE_FORK_SAFETY
 PACKAGES_SETTLE_SECONDS = 1.0  # site-packages unchanged this long: the install is done
 
@@ -247,8 +247,9 @@ class Watcher:
     def __iter__(self):
         if self.watchfiles:
             # A batch is yielded once ``step`` ms pass with no new event, so detection takes
-            # about two steps: 50 (the default) measured ~100 ms on macOS, 20 measured ~40.
-            # Saves split across steps cost an extra fork, which is cheap here.
+            # about two steps: 50 (the default) measured ~100 ms on macOS, 20 ~43, 5 ~21, 1 ~14
+            # (FSEvents' own latency). A save split across steps costs an extra fork, cheap here,
+            # and its second half is usually skipped as unchanged.
             self._stat(self.extra_polled)
             for changes in self.watchfiles.watch(
                 self.project_dir,
@@ -398,7 +399,7 @@ class Supervisor:
             except FileNotFoundError:
                 pass
         self.start_zygote()
-        self.send(f"fork {ts} {saved or ts}")
+        self.send(f"fork {ts} {saved}" if saved else f"fork {ts}")
 
     # -- state -----------------------------------------------------------------
 
@@ -496,7 +497,7 @@ class Supervisor:
             log("also watching " + ", ".join(os.path.relpath(w, self.project_dir) for w in self.watch))
         started = time.time()
         self.start_zygote()
-        self.send(f"fork {time.time()}")
+        self.send(f"fork {started}")  # timed from here: "ready N ms after starting"
         # While the zygote boots. Only files not modified since it started: it read those.
         self.hashes.remember(list(watcher.restart_files(self.watch)), started)
         for changed in watcher:

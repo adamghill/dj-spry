@@ -368,7 +368,7 @@ class Zygote:
         cmd, _, rest = line.decode().partition(" ")
         if cmd == "fork":
             times = [float(t) for t in rest.split()] or [time.time()]
-            self.fork_child(times[0], saved=times[-1])
+            self.fork_child(times[0], saved=times[1] if len(times) > 1 else None)
         elif cmd == "learn":
             self.learn()
         elif cmd == "changed" and self.child is not None:
