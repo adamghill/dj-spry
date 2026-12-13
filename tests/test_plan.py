@@ -203,3 +203,26 @@ def test_reloads_are_timed_from_the_save(tmp_path):
     os.utime(f, (now - 3600, now - 3600))
     assert saved_at([str(f), str(g)], now) == now  # an old mtime (a copy): when noticed
     assert saved_at([str(tmp_path / "gone.py")], now) == now
+
+
+def test_events_for_files_nobody_changed_are_not_saves(tmp_path):
+    # macOS FSEvents reported settings.py and apps.py on a real project while their ctime
+    # was hours old: no "saved unchanged" for those, and no reload.
+    import time
+
+    from dj_spry.supervisor import ContentHashes
+
+    f = tmp_path / "settings.py"
+    f.write_text("A = 1\n")
+    hashes = ContentHashes()
+    hashes.remember([str(f)], time.time() + 1)
+    assert hashes.untouched([str(f)]) == {str(f)}
+    time.sleep(0.01)
+    f.write_text("A = 1\n")  # really saved, same content
+    assert hashes.untouched([str(f)]) == set()
+    assert hashes.changed([str(f)]) == set()
+    assert hashes.untouched([str(f)]) == {str(f)}  # recorded again
+    time.sleep(0.01)
+    os.chmod(f, 0o600)  # metadata changes move ctime too: an event, not "nobody touched it"
+    assert hashes.untouched([str(f)]) == set()
+    assert hashes.untouched([str(tmp_path / "never_hashed.html")]) == set()

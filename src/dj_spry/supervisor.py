@@ -129,10 +129,36 @@ class ContentHashes:
     Stock reloads on any mtime change. A file's hash is taken when the server that loaded it
     reports (only if it wasn't modified since that server was forked: it may hold the older
     content), or else at its first change, which therefore always counts. 16 bytes a file.
+
+    Each hash keeps the file's ctime too: an event for a file whose ctime hasn't moved is no
+    change at all (macOS FSEvents reports some for files nobody touched), and is dropped
+    without a word. ctime moves on every write, chmod or xattr change and can't be set back.
     """
 
     def __init__(self):
-        self.known = {}
+        self.known = {}  # path -> (ctime_ns or None, digest or None)
+
+    @staticmethod
+    def _state(p):
+        try:
+            ctime = os.stat(p).st_ctime_ns  # before reading: a write after it moves it again
+        except OSError:
+            return None, None
+        return ctime, digest(p)
+
+    def untouched(self, paths):
+        """The paths hashed before whose ctime hasn't moved since: not changes at all."""
+        out = set()
+        for p in paths:
+            if p not in self.known:
+                continue
+            try:
+                ctime = os.stat(p).st_ctime_ns
+            except OSError:
+                ctime = None
+            if ctime == self.known[p][0]:
+                out.add(p)
+        return out
 
     def remember(self, paths, before):
         """Hash ``paths`` not modified since ``before`` (a time.time()) and not hashed yet."""
@@ -145,16 +171,16 @@ class ContentHashes:
                     continue
             except OSError:
                 continue
-            self.known[p] = digest(p)
+            self.known[p] = self._state(p)
 
     def changed(self, paths):
         """The paths whose content differs from the last hash (or was never hashed)."""
         out = set()
         for p in paths:
-            new = digest(p)
-            if self.known.get(p, _UNSEEN) != new:
+            ctime, new = self._state(p)
+            if self.known.get(p, (None, _UNSEEN))[1] != new:
                 out.add(p)
-            self.known[p] = new
+            self.known[p] = (ctime, new)
         return out
 
 
@@ -462,6 +488,9 @@ class Supervisor:
                 extra=self.watch,
             )
 
+        paths = set(paths) - self.hashes.untouched(paths)  # events for files nobody changed
+        if not paths:
+            return
         changed = self.hashes.changed(paths)
         if ready and not changed:
             # Saved with nothing changed. While the server is down, any save retries, as in stock.
