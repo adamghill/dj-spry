@@ -569,6 +569,18 @@ def test_python_u_makes_a_print_in_a_view_show_at_once(project, mode):
             time.sleep(0.05)
 
 
+def test_one_save_reloads_once_when_two_watchers_see_it(server, project):
+    # kqueue reports the save first, watchfiles ~20 ms later: the second must be dropped,
+    # not logged as "saved unchanged" (or reload again).
+    wait_learned(server)
+    before = server.output().count("views.py changed, reloading")
+    edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+    wait_for(server.port, "/", lambda s, b: b == "v2")
+    time.sleep(0.3)
+    assert server.output().count("views.py changed, reloading") == before + 1, server.output()
+    assert "saved unchanged" not in server.output(), server.output()
+
+
 def test_sigterm_stops_every_process(project):
     s = Server(project).start()
     try:

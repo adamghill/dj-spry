@@ -17,15 +17,17 @@ import hashlib
 import importlib.util
 import json
 import os
+import queue
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import PurePosixPath
 
-from dj_spry import interpreter_flags, preload, state
+from dj_spry import interpreter_flags, kq, preload, state
 
 WATCH_STEP_MS = 5
 OBJC_ADDED = "DJ_SPRY_SET_OBJC_FORK_SAFETY"  # dj-spry, not the user, set OBJC_DISABLE_INITIALIZE_FORK_SAFETY
@@ -250,6 +252,34 @@ class Watcher:
             watchfiles = None
         self.watchfiles = watchfiles
         self.kind = "watchfiles" if watchfiles else "stat polling"
+        # macOS: the files that matter most also get per-file kqueue events (see kq.py).
+        self.kq = None
+        if watchfiles and kq.AVAILABLE and os.environ.get("DJ_SPRY_KQUEUE", "1") != "0":
+            self.queue = queue.Queue()
+            self.kq = kq.FileWatcher(lambda paths: self.queue.put(("kqueue", paths)))
+            self.kind += " + kqueue"
+        # path -> ctime_ns last passed on: a save seen by both, once. ctime, not mtime: tools
+        # that keep mtimes (rsync -t, cp -p, the stale-bytecode test) still change it.
+        self.reported = {}
+
+    def watch_files(self, paths):
+        """The files kqueue should watch now (no-op without it)."""
+        if self.kq:
+            self.kq.watch(paths)
+
+    def _dedupe(self, paths):
+        """Drop paths already passed on in this state (kqueue saw it, then watchfiles)."""
+        out = set()
+        for p in paths:
+            try:
+                m = os.stat(p).st_ctime_ns
+            except OSError:
+                m = None
+            if m is not None and self.reported.get(p) == m:
+                continue
+            self.reported[p] = m
+            out.add(p)
+        return out
 
     def _stat(self, paths):
         changed = set()
@@ -277,26 +307,51 @@ class Watcher:
             # (FSEvents' own latency). A save split across steps costs an extra fork, cheap here,
             # and its second half is usually skipped as unchanged.
             self._stat(self.extra_polled)
-            for changes in self.watchfiles.watch(
-                self.project_dir,
-                *self.extra_watched,
-                watch_filter=self.watchfiles.DefaultFilter(
-                    ignore_dirs=sorted({*self.watchfiles.DefaultFilter.ignore_dirs, *IGNORED_DIRS}),
-                    ignore_paths=self.own,
-                ),
-                step=WATCH_STEP_MS,
-                rust_timeout=1000,
-                yield_on_timeout=True,
-                raise_interrupt=True,
-            ):
-                changed = {os.path.realpath(p) for _, p in changes}
-                yield changed | self._stat(self.external_files()) | self._stat(self.extra_polled)
+            if self.kq:
+                yield from self._merged()
+                return
+            for changes in self._watchfiles():
+                yield changes | self._stat(self.external_files()) | self._stat(self.extra_polled)
         else:
             polled = lambda: [*self._project_files(), *self._extra_files()]
             self._stat(polled())
             while True:
                 time.sleep(0.5)
                 yield self._stat(polled()) | self._stat(self.external_files())
+
+    def _merged(self):
+        """watchfiles in a thread and kqueue's thread, into one queue; at least once a second."""
+
+        def pump():
+            for changes in self._watchfiles():
+                self.queue.put(("watchfiles", changes))
+
+        threading.Thread(target=pump, name="dj-spry-watchfiles", daemon=True).start()
+        while True:
+            changed = set()
+            try:
+                changed |= self.queue.get(timeout=1.0)[1]
+                while True:
+                    changed |= self.queue.get_nowait()[1]
+            except queue.Empty:
+                pass
+            changed = self._dedupe(changed)
+            yield changed | self._stat(self.external_files()) | self._stat(self.extra_polled)
+
+    def _watchfiles(self):
+        for changes in self.watchfiles.watch(
+            self.project_dir,
+            *self.extra_watched,
+            watch_filter=self.watchfiles.DefaultFilter(
+                ignore_dirs=sorted({*self.watchfiles.DefaultFilter.ignore_dirs, *IGNORED_DIRS}),
+                ignore_paths=self.own,
+            ),
+            step=WATCH_STEP_MS,
+            rust_timeout=1000,
+            yield_on_timeout=True,
+            raise_interrupt=True,
+        ):
+            yield {os.path.realpath(p) for _, p in changes}
 
     def restart_files(self, watch):
         """Dotenv files in the project and every file under ``watch``: the files that restart
@@ -350,6 +405,8 @@ class Supervisor:
         self.learned = None
         self.site_roots = preload.site_roots()
         self.hashes = ContentHashes()
+        self.watcher = None
+        self.restart_paths = []
         self.packages = preload.environment()
         self.packages_changed_at = None
 
@@ -470,7 +527,10 @@ class Supervisor:
         pinned = (state.read_json(self.state_dir, state.ZYGOTE) or {}).get("pinned", [])
         files = {f for _, f in rep.get("modules", []) if f} | set(pinned)
         inside = self.project_dir + os.sep
-        self.hashes.remember(sorted(f for f in files if f.startswith(inside)), forked)
+        project_files = sorted(f for f in files if f.startswith(inside))
+        self.hashes.remember(project_files, forked)
+        if self.watcher:
+            self.watcher.watch_files([*project_files, *self.restart_paths])
 
     def on_changes(self, paths, ts):
         z = state.read_json(self.state_dir, state.ZYGOTE) or {}
@@ -520,7 +580,7 @@ class Supervisor:
             self.send(f"fork {ts} {saved_at(paths, ts)}")
 
     def run(self):
-        watcher = Watcher(self.project_dir, self.external_files, self.watch, state_dir=self.state_dir)
+        watcher = self.watcher = Watcher(self.project_dir, self.external_files, self.watch, state_dir=self.state_dir)
         log(f"watching {self.project_dir} with {watcher.kind}")
         if self.watch:
             log("also watching " + ", ".join(os.path.relpath(w, self.project_dir) for w in self.watch))
@@ -528,7 +588,9 @@ class Supervisor:
         self.start_zygote()
         self.send(f"fork {started}")  # timed from here: "ready N ms after starting"
         # While the zygote boots. Only files not modified since it started: it read those.
-        self.hashes.remember(list(watcher.restart_files(self.watch)), started)
+        self.restart_paths = [p for p in watcher.restart_files(self.watch) if os.path.isfile(p)]
+        self.hashes.remember(self.restart_paths, started)
+        watcher.watch_files(self.restart_paths)
         for changed in watcher:
             ts = time.time()
             self.housekeeping()
