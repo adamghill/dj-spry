@@ -1,4 +1,4 @@
-"""End to end: run dj-dev on a copy of the example project and edit files under it."""
+"""End to end: run dj-spry on a copy of the example project and edit files under it."""
 
 import glob
 import http.client
@@ -16,9 +16,9 @@ from pathlib import Path
 import pytest
 from harness import Server, copy_example, edit, get, wait_for
 
-from dj_dev import child, state
+from dj_spry import child, state
 
-pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="dj-dev needs os.fork()")
+pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="dj-spry needs os.fork()")
 
 
 @pytest.fixture
@@ -105,7 +105,7 @@ def test_library_preloads_are_used_after_learning(server, project):
 def test_syntax_error_answers_503_then_recovers(server, project):
     edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v1" +')
     _status, body = wait_for(server.port, "/", lambda s, b: s == 503)
-    assert "dj-dev" in body and "exited" in body
+    assert "dj-spry" in body and "exited" in body
     edit(project / "shop/views.py", 'MESSAGE = "v1" +', 'MESSAGE = "v3"')
     wait_for(server.port, "/", lambda s, b: b == "v3")
 
@@ -209,7 +209,7 @@ def test_broken_settings_do_not_keep_libraries_out_for_good(server, project):
     edit(settings, 'GREETING = "hello" +', 'GREETING = "bonjour"')
     wait_for(server.port, "/greeting/", lambda s, b: b == "bonjour")
     wait_learned(server)  # ninja is preloaded again
-    (cache,) = glob.glob(os.path.join(server.cache_dir, "dj-dev", "[0-9a-f]" * 16 + ".json"))
+    (cache,) = glob.glob(os.path.join(server.cache_dir, "dj-spry", "[0-9a-f]" * 16 + ".json"))
     with open(cache) as f:
         assert not [m for m in json.load(f)["bad"] if m.split(".")[0] in ("ninja", "rest_framework")]
 
@@ -302,7 +302,7 @@ def test_url_lookups_are_memoized_across_reloads(server, project):
     status, body = get(server.port, "/admin/login/")
     assert status == 200 and 'action="/admin/login/"' in body
     deadline = time.monotonic() + 5  # saved just after the response
-    while not (memo := glob.glob(os.path.join(server.cache_dir, "dj-dev", "*-urls.json"))):
+    while not (memo := glob.glob(os.path.join(server.cache_dir, "dj-spry", "*-urls.json"))):
         assert time.monotonic() < deadline, "no URL memo saved after a request that reversed URLs"
         time.sleep(0.02)
     patterns = json.loads(Path(memo[0]).read_text())["patterns"]
@@ -436,7 +436,7 @@ def test_port_in_use_exits_with_the_stock_message(project):
 
 
 def test_a_runserver_with_its_own_server_stops_with_a_clear_message(project):
-    # Like daphne's runserver: not a socketserver, so dj-dev can't hand it the socket.
+    # Like daphne's runserver: not a socketserver, so dj-spry can't hand it the socket.
     commands = project / "ownserver/management/commands"
     commands.mkdir(parents=True)
     for d in (project / "ownserver", project / "ownserver/management", commands):

@@ -37,18 +37,18 @@ import threading
 import time
 import traceback
 
-from dj_dev import preload, state
+from dj_spry import preload, state
 
 RESTART_ME = 3
 DRAIN_TIMEOUT = 5  # seconds an old child may take to finish its requests (it stops itself sooner)
 
 
 def log(msg):
-    print(f"dj-dev: {msg}", file=sys.stderr, flush=True)
+    print(f"dj-spry: {msg}", file=sys.stderr, flush=True)
 
 
 def parse_args(argv):
-    p = argparse.ArgumentParser(prog="python -m dj_dev.zygote")
+    p = argparse.ArgumentParser(prog="python -m dj_spry.zygote")
     p.add_argument("--project-dir", required=True)
     p.add_argument("--state-dir", required=True)
     p.add_argument("--cmd-fd", type=int, required=True)
@@ -293,7 +293,7 @@ class Zygote:
             try:
                 for fd in (self.ns.cmd_fd, w, self.req_r):
                     os.close(fd)
-                from dj_dev import child
+                from dj_spry import child
 
                 child.main(self.sock.fileno(), self.ns.runserver_args, self.state_dir, started, r, self.req_w)
                 code = 0
@@ -334,7 +334,7 @@ class Zygote:
             try:
                 conn.recv(65536)
                 body = (
-                    f"dj-dev: the Django server process exited (code {self.last_exit}).\n"
+                    f"dj-spry: the Django server process exited (code {self.last_exit}).\n"
                     "See the terminal for the error; save a file to reload.\n"
                 ).encode()
                 conn.settimeout(1)

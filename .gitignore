@@ -3,6 +3,6 @@ __pycache__/
 *.pyc
 *.egg-info/
 example/db.sqlite3
-.dj-dev-state/
+.dj-spry-state/
 .pytest_cache/
 .ruff_cache/

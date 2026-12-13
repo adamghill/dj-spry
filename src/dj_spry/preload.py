@@ -160,7 +160,7 @@ def candidates(report_modules, roots, already, exclude):
     """Library modules the child imported that the zygote has not, in import order."""
     out = []
     for name, path in report_modules:
-        if name in already or not path or name == "__main__" or name.startswith("dj_dev"):
+        if name in already or not path or name == "__main__" or name.startswith("dj_spry"):
             continue
         if excluded(name, exclude) or not under(path, roots):
             continue
@@ -256,7 +256,7 @@ class Cache:
     """
 
     def __init__(self, project_dir):
-        from dj_dev.speedups import cache_path
+        from dj_spry.speedups import cache_path
 
         self.path = cache_path(project_dir, ".json")
         self.env = environment()

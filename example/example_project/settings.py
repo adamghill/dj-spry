@@ -17,7 +17,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "shop",
-    "dj_dev",
+    "dj_spry",
     "django_browser_reload",
 ]
 if os.environ.get("EXAMPLE_WATCHFILES"):

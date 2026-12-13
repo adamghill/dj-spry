@@ -1,4 +1,4 @@
-"""Start a dev server (dj-dev or stock runserver) on a copy of the example project."""
+"""Start a dev server (dj-spry or stock runserver) on a copy of the example project."""
 
 import http.client
 import os
@@ -10,11 +10,11 @@ import sys
 import time
 from pathlib import Path
 
-from dj_dev import state
+from dj_spry import state
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "example"
-MODES = ("dj-dev", "stock", "stock+watchfiles")
+MODES = ("dj-spry", "stock", "stock+watchfiles")
 
 
 def copy_example(dst):
@@ -60,10 +60,10 @@ def edit(path, old, new):
 
 
 class Server:
-    def __init__(self, project, mode="dj-dev", cache_dir=None, extra=()):
+    def __init__(self, project, mode="dj-spry", cache_dir=None, extra=()):
         assert mode in MODES
         self.project, self.mode = Path(project), mode
-        self.state_dir = self.project / ".dj-dev-state"
+        self.state_dir = self.project / ".dj-spry-state"
         self.log_path = self.project / f"server-{mode}.log"
         self.port = free_port()
         self.cache_dir = cache_dir or str(self.project / ".cache")
@@ -76,8 +76,8 @@ class Server:
         env["XDG_CACHE_HOME"] = self.cache_dir
         env["PYTHONUNBUFFERED"] = "1"
         addr = f"127.0.0.1:{self.port}"
-        if self.mode == "dj-dev":
-            cmd = [sys.executable, "-m", "dj_dev", "--project-dir", str(self.project)]
+        if self.mode == "dj-spry":
+            cmd = [sys.executable, "-m", "dj_spry", "--project-dir", str(self.project)]
             cmd += ["--state-dir", str(self.state_dir), *self.extra, "--", addr]
         else:
             if self.mode == "stock+watchfiles":

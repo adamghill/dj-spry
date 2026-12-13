@@ -15,7 +15,7 @@ SESSION = "session.json"  # written by the zygote: what a zygote restarted with 
 SERVER_NAMES = "server-names.json"  # written by the child: socket.getfqdn() results, slow on some hosts
 
 # Exit code of a server child, then the zygote, then the supervisor: the project's runserver
-# can't run under dj-dev (no edit fixes that), so stop instead of waiting for a change.
+# can't run under dj-spry (no edit fixes that), so stop instead of waiting for a change.
 EXIT_UNSUPPORTED = 4
 
 

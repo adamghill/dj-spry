@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from dj_dev import preload
+from dj_spry import preload
 
 
 @pytest.fixture

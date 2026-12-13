@@ -2,8 +2,8 @@
 
 import os
 
-from dj_dev import preload
-from dj_dev.supervisor import glob_match, plan, segments_match
+from dj_spry import preload
+from dj_spry.supervisor import glob_match, plan, segments_match
 
 P = "/proj"
 VIEWS, SETTINGS, UNUSED = f"{P}/shop/views.py", f"{P}/proj/settings.py", f"{P}/scripts/tool.py"

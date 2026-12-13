@@ -1,6 +1,6 @@
 # AGENTS.md
 
-dj-dev is a Django dev server: a supervisor watches files, a single-threaded *zygote* holds
+dj-spry is a Django dev server: a supervisor watches files, a single-threaded *zygote* holds
 framework/library imports and the listening socket, and each reload forks a *server child* that
 runs the project's real `runserver --noreload`. **The rule: behave like stock runserver**, only
 faster. Anything we can't prove safe to preload stays out of the zygote.
@@ -51,7 +51,7 @@ They set `XDG_CACHE_HOME` so the preload cache doesn't touch `~/.cache`.
 - **A runserver whose server isn't a socketserver is refused** (`child.unsupported`): the child
   exits with `state.EXIT_UNSUPPORTED`, and the zygote and supervisor pass it on and stop.
 - **Dotenv files (`.env`, `.env.*`) and `--watch` paths restart the zygote** (`supervisor.plan`):
-  settings may read them, and the zygote may hold settings. `manage.py dev` takes dj-dev's own
+  settings may read them, and the zygote may hold settings. `manage.py dev` takes dj-spry's own
   options out of its arguments (`dev.split_args`); the rest go to runserver.
 - **A change to installed packages starts a fresh zygote** (`Supervisor.check_packages`), after
   site-packages' mtime has been stable for `PACKAGES_SETTLE_SECONDS`, so no zygote starts

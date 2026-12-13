@@ -1,6 +1,6 @@
 import pytest
 
-from dj_dev.management.commands.dev import split_args
+from dj_spry.management.commands.dev import split_args
 
 
 def test_runserver_arguments_pass_through():

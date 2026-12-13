@@ -24,7 +24,7 @@ def cache_path(project_dir, name):
     """A file in the per-project cache directory (next to the preload cache)."""
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     key = hashlib.sha1(f"{os.path.realpath(project_dir)}|{sys.executable}".encode()).hexdigest()[:16]
-    return os.path.join(base, "dj-dev", f"{key}{name}")
+    return os.path.join(base, "dj-spry", f"{key}{name}")
 
 
 def _write_json(path, data):

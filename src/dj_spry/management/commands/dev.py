@@ -3,12 +3,12 @@ import sys
 
 from django.core.management.base import BaseCommand
 
-# dj-dev's own options; every other argument goes to runserver untouched.
+# dj-spry's own options; every other argument goes to runserver untouched.
 OWN_OPTIONS = {"--watch": True, "--exclude": True, "--no-preload": False}  # option -> takes a value
 
 
 def split_args(args):
-    """``(dj-dev options, runserver arguments)`` from what followed ``manage.py dev``."""
+    """``(dj-spry options, runserver arguments)`` from what followed ``manage.py dev``."""
     own, rest = [], []
     it = iter(args)
     for arg in it:
@@ -20,7 +20,7 @@ def split_args(args):
         else:
             value = next(it, None)
             if value is None:
-                raise SystemExit(f"dj-dev: {name} needs a value")
+                raise SystemExit(f"dj-spry: {name} needs a value")
             own.append(f"{name}={value}")
     return own, rest
 
@@ -38,7 +38,7 @@ class Command(BaseCommand):
         # project's real runserver command. manage.py already applied --settings.
         project_dir = os.path.dirname(os.path.abspath(argv[0]))
         own, rest = split_args(argv[2:])
-        args = [sys.executable, "-m", "dj_dev", "--project-dir", project_dir, "--argv0", argv[0], *own, "--", *rest]
+        args = [sys.executable, "-m", "dj_spry", "--project-dir", project_dir, "--argv0", argv[0], *own, "--", *rest]
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(sys.executable, args)

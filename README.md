@@ -1,4 +1,4 @@
-# dj-dev
+# dj-spry
 
 A Django development server that reloads in a fraction of the time `runserver` takes.
 Each reload is forked from a process that has already imported Django and your libraries,
@@ -6,7 +6,7 @@ so only your project code is loaded again. Status: **prototype**.
 
 ```bash
 pip install -e .
-# settings.py: INSTALLED_APPS += ["dj_dev"]
+# settings.py: INSTALLED_APPS += ["dj_spry"]
 python manage.py dev                 # same arguments as runserver
 ```
 
@@ -27,11 +27,11 @@ Example project (`example/`: admin, DRF, django-ninja), Django 6.1, Python 3.14,
 |---|---|---|
 | stock `runserver` (StatReloader) | 1190 ms | 1270 ms |
 | stock + django-watchfiles | 450–500 ms | 400–490 ms |
-| **dj-dev** | **~100 ms** | 380–480 ms |
+| **dj-spry** | **~100 ms** | 380–480 ms |
 
 Ranges are three runs on the example project (macOS). Stock pays the detection delay
 (StatReloader polls once a second) plus a full interpreter start; django-watchfiles removes the
-first; dj-dev also removes most of the second. Of dj-dev's ~100 ms, about 40 is noticing the
+first; dj-spry also removes most of the second. Of dj-spry's ~100 ms, about 40 is noticing the
 change (watchfiles, macOS) and about 40 is the new child: `django.setup()`, system checks, the
 migrations check. A `settings.py` edit restarts the zygote, so it costs the same as
 stock + django-watchfiles. The saving per reload is the import time of Django and your libraries,
@@ -57,7 +57,7 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
   modules (stdlib or site-packages, never project code) are imported in a throwaway fork first;
   only the ones that import cleanly before `django.setup()` and start no thread are then imported
   in the zygote. A failed import can leave registrations behind, so the zygote never runs one.
-  What was learned is cached in `~/.cache/dj-dev/` for the next start.
+  What was learned is cached in `~/.cache/dj-spry/` for the next start.
 * **Changes are classified like stock does.** A module the child imported -> new child. Any
   file the *zygote* has loaded -> new zygote. That covers `settings.py` when a library reads
   settings at import time (django-ninja does). Files watched through Django's autoreload
@@ -100,9 +100,9 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
 
 `.env` and `.env.*` files in the project (`.env.local`, `.env.production`, `.env.keys`:
 dotenvx's naming) restart the server with a new zygote when they change or appear. Stock
-doesn't watch them, but its next restart re-runs `settings.py`; dj-dev's zygote may hold
+doesn't watch them, but its next restart re-runs `settings.py`; dj-spry's zygote may hold
 settings loaded before the change, so without this an edit to `.env` would be ignored until
-dj-dev was restarted. Dotenv files outside the project directory need `--watch`.
+dj-spry was restarted. Dotenv files outside the project directory need `--watch`.
 
 ## Apps that override `runserver`
 
@@ -144,7 +144,7 @@ and still holds the port. debugpy is never preloaded.
 
 ## Known limitations
 
-* Unix only (`os.fork`); elsewhere `python -m dj_dev` runs stock `runserver`.
+* Unix only (`os.fork`); elsewhere `python -m dj_spry` runs stock `runserver`.
 * Thread detection sees Python threads only; a native extension that starts OS threads at
   import time is not detected. `--exclude MODULE` keeps a module out of the zygote and
   `--no-preload` turns preloading off.

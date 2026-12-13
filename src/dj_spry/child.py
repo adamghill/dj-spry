@@ -20,7 +20,7 @@ from pathlib import Path
 
 from django.utils import autoreload
 
-from dj_dev import speedups, state
+from dj_spry import speedups, state
 
 DRAIN_SECONDS = 2.0  # how long a replaced child keeps finishing requests already under way
 
@@ -209,7 +209,7 @@ def listen(changes_fd):
         finally:
             os.kill(os.getpid(), signal.SIGTERM)
 
-    threading.Thread(target=run, name="dj-dev-changes", daemon=True).start()
+    threading.Thread(target=run, name="dj-spry-changes", daemon=True).start()
 
 
 def report(state_dir, started, inherited, migration_check_skipped=None):
@@ -237,7 +237,7 @@ def report(state_dir, started, inherited, migration_check_skipped=None):
 def unsupported(cmd):
     """Stop with a clear message if the project's runserver doesn't use Django's server.
 
-    dj-dev hands the server its listening socket by subclassing the server class, which only
+    dj-spry hands the server its listening socket by subclassing the server class, which only
     works for socketserver-based ones (Django's, and overrides that keep it). daphne's
     runserver (also channels') runs a Twisted server instead.
     """
@@ -247,9 +247,9 @@ def unsupported(cmd):
     module = type(cmd).__module__
     app = module.removesuffix(".management.commands.runserver")
     print(
-        f"dj-dev: the runserver command from {app!r} uses its own server "
+        f"dj-spry: the runserver command from {app!r} uses its own server "
         f"({getattr(server_cls, '__module__', '?')}.{getattr(server_cls, '__qualname__', server_cls)}), "
-        "which dj-dev doesn't support.\n"
+        "which dj-spry doesn't support.\n"
         "Use `manage.py runserver` with this project.",
         file=sys.stderr,
         flush=True,
@@ -291,7 +291,7 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
             autoreload.autoreload_started.send(sender=reloader)
         report(state_dir, started, inherited, migration_check_skipped=migrations.skipped)
         took = (time.time() - started) * 1000
-        print(f"dj-dev: serving (pid {os.getpid()}), ready {took:.0f} ms after the change", flush=True)
+        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after the change", flush=True)
 
     cmd.on_bind = on_bind
     cmd.run_from_argv([sys.argv[0], "runserver", *runserver_args, "--noreload"])

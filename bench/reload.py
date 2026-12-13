@@ -3,7 +3,7 @@
     .venv/bin/python bench/reload.py [--rounds 10]
 
 Runs the example project (admin, DRF, django-ninja) under stock runserver (StatReloader,
-polls every second), stock runserver + django-watchfiles (OS file events), and dj-dev.
+polls every second), stock runserver + django-watchfiles (OS file events), and dj-spry.
 Each round edits a view and waits until the new text is served; for each server, also
 one edit of settings.py. Unset PYTHONDONTWRITEBYTECODE for realistic import times.
 """
@@ -32,7 +32,7 @@ def bench(mode, rounds, tmp):
     project = copy_example(Path(tmp) / mode.replace("+", "-"))
     views, settings = project / "shop/views.py", project / "example_project/settings.py"
     with Server(project, mode) as server:
-        time.sleep(3)  # let dj-dev learn its preloads; let stock settle
+        time.sleep(3)  # let dj-spry learn its preloads; let stock settle
         out = []
         for i in range(rounds):
             out.append(timed_edit(server, views, f'MESSAGE = "v{i + 1}"', f'MESSAGE = "v{i + 2}"', "/", f"v{i + 2}"))

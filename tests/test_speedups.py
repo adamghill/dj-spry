@@ -3,7 +3,7 @@ import json
 import pytest
 from django.utils.regex_helper import normalize
 
-from dj_dev.speedups import UrlMemo
+from dj_spry.speedups import UrlMemo
 
 PATTERNS = [
     r"^admin/shop/item/(?P<object_id>.+)/change/\Z",

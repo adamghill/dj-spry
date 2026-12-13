@@ -22,7 +22,7 @@ import tempfile
 import time
 from pathlib import PurePosixPath
 
-from dj_dev import preload, state
+from dj_spry import preload, state
 
 WATCH_STEP_MS = 20
 PACKAGES_SETTLE_SECONDS = 1.0  # site-packages unchanged this long: the install is done
@@ -45,7 +45,7 @@ IGNORED_DIRS = {
 
 
 def log(msg):
-    print(f"dj-dev: {msg}", file=sys.stderr, flush=True)
+    print(f"dj-spry: {msg}", file=sys.stderr, flush=True)
 
 
 def glob_match(rel, pattern):
@@ -247,7 +247,7 @@ class Supervisor:
 
     def start_zygote(self):
         r, w = os.pipe()
-        args = [sys.executable, "-m", "dj_dev.zygote", "--project-dir", self.project_dir]
+        args = [sys.executable, "-m", "dj_spry.zygote", "--project-dir", self.project_dir]
         args += ["--state-dir", self.state_dir, "--cmd-fd", str(r), "--sock-fd", str(self.sock.fileno())]
         args += ["--argv0", self.argv0]
         args += ["--no-preload"] if self.no_preload else []
@@ -365,7 +365,7 @@ class Supervisor:
 
 def main(argv=None):
     p = argparse.ArgumentParser(
-        prog="python -m dj_dev",
+        prog="python -m dj_spry",
         description="Django dev server that forks each reload from a process with the framework already imported.",
     )
     p.add_argument("--project-dir", default=os.getcwd(), help="directory containing manage.py (default: cwd)")
@@ -385,16 +385,16 @@ def main(argv=None):
     args = ns.runserver_args[1:] if ns.runserver_args[:1] == ["--"] else ns.runserver_args
     project_dir = os.path.realpath(ns.project_dir)
     if not os.environ.get("DJANGO_SETTINGS_MODULE"):
-        raise SystemExit("dj-dev: set DJANGO_SETTINGS_MODULE (or run `manage.py dev`)")
+        raise SystemExit("dj-spry: set DJANGO_SETTINGS_MODULE (or run `manage.py dev`)")
     if not hasattr(os, "fork"):
         log("os.fork() is not available here; running the stock runserver")
         code = "from django.core.management import execute_from_command_line as e; import sys; e(sys.argv)"
         raise SystemExit(subprocess.call([sys.executable, "-c", code, "runserver", *args], cwd=project_dir))
-    from dj_dev.zygote import bind, listen_address
+    from dj_spry.zygote import bind, listen_address
 
     addr, port, ipv6, pythonpath = listen_address(args)
     sock = bind(addr, port, ipv6)
-    state_dir = ns.state_dir or tempfile.mkdtemp(prefix="dj-dev-")
+    state_dir = ns.state_dir or tempfile.mkdtemp(prefix="dj-spry-")
     os.makedirs(state_dir, exist_ok=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # clean up the zygote and child
     sup = Supervisor(
