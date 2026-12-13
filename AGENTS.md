@@ -120,6 +120,9 @@ never touches `~/.cache`.
   reload -> the `probe_all` tests in `test_preload.py` fail; not counting re-imports of
   rolled-back modules -> `test_settings_that_start_a_thread_cost_one_more_round_not_one_per_module`
   fails (ninja's "Converter 'uuidstr' is already registered" made 40 modules bad for good).
+- Probe not reporting where settings start threads (`record_thread_starts`) ->
+  `test_settings_that_start_a_thread_cost_one_more_round_not_one_per_module` and
+  `test_settings_that_start_a_thread_keep_their_readers_out_until_they_change` fail.
 - Settings readers marked bad instead of blamed on settings ->
   `test_settings_that_start_a_thread_keep_their_readers_out_until_they_change` fails.
 - Interpreter flags not passed on (`dj_spry.interpreter_flags`) -> the `manage.py dev` case of

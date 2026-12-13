@@ -22,6 +22,7 @@ import sys
 import sysconfig
 import threading
 import time
+import traceback
 
 # Imported up front on the first run, before anything has been learned.
 BASE_MODULES = [
@@ -244,6 +245,32 @@ def settings_guard(block):
     return touched
 
 
+def record_thread_starts():
+    """Record each Python thread started in this (throwaway) process from now on: the line of
+    the settings file that led to it, if any, and the package that runs it. For telling
+    developers what in their settings starts threads."""
+    starts = []
+    settings_path = settings_file()
+    own = (os.environ.get("DJANGO_SETTINGS_MODULE") or "").split(".")[0]  # name libraries, not it
+    start = threading.Thread.start
+
+    def recording(self):
+        line = None
+        for frame in traceback.extract_stack()[:-1]:
+            if settings_path and os.path.realpath(frame.filename) == settings_path:
+                line = frame.lineno
+        target = getattr(self, "_target", None)
+        module = getattr(target, "__module__", None) or type(self).__module__
+        package = module.split(".")[0] if module and module != "threading" else None
+        if package == own:
+            package = None
+        starts.append({"line": line, "package": package, "name": self.name})
+        return start(self)
+
+    threading.Thread.start = recording
+    return starts
+
+
 def settings_file():
     """The settings module's file, as a real path, or None."""
     name = os.environ.get("DJANGO_SETTINGS_MODULE")
@@ -284,7 +311,7 @@ def probe_all(names, roots, timeout=60.0, block_settings=False, interrupted=lamb
     ``interrupted()`` is checked between rounds: a reload waiting beats learning, and the
     names left unsettled are tried again next time.
     """
-    total = {"ok": [], "failed": [], "threaded": [], "blamed": {}, "needs_settings": []}
+    total = {"ok": [], "failed": [], "threaded": [], "blamed": {}, "needs_settings": [], "thread_starts": []}
     total["settings_threads"] = block_settings
     left = list(names)
     while left:
@@ -292,6 +319,7 @@ def probe_all(names, roots, timeout=60.0, block_settings=False, interrupted=lamb
         for key in ("ok", "failed", "threaded", "needs_settings"):
             total[key] += result.get(key, [])
         total["blamed"].update(result["blamed"])
+        total["thread_starts"] += result.get("thread_starts", [])
         total["settings_threads"] = total["settings_threads"] or result.get("settings_threads", False)
         if not result["threaded"] and not result.get("settings_threads_found"):
             break
@@ -344,6 +372,7 @@ def probe(names, roots, timeout=60.0, ready=(), block_settings=False):
             finder = _Reimports(rolled_back, reimported)
             sys.meta_path.insert(0, finder)
             result["needs_settings"] = []
+            starts = [] if block_settings else record_thread_starts()
             base = thread_counts()
             for name in names:
                 before = set(sys.modules)
@@ -370,6 +399,7 @@ def probe(names, roots, timeout=60.0, ready=(), block_settings=False):
                         # a clean import that did, and this process can't judge the rest.
                         result["needs_settings"].append(name)
                         result["settings_threads"] = result["settings_threads_found"] = True
+                        result["thread_starts"] = starts
                         break
                     result["failed"].append(name)
                     if cause := blame(e, roots):
@@ -381,6 +411,7 @@ def probe(names, roots, timeout=60.0, ready=(), block_settings=False):
                     if len(touched) > touches:  # its thread came from loading the settings
                         result["needs_settings"].append(name)
                         result["settings_threads"] = result["settings_threads_found"] = True
+                        result["thread_starts"] = starts
                     else:
                         result["threaded"].append(name)
                     break

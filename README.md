@@ -138,6 +138,50 @@ command; `dev` doesn't use it.
 
 `dev` doesn't replace `runserver`: it stays available as a fallback.
 
+## Settings that start threads
+
+`sentry_sdk.init()`, `logfire.configure()` and other observability SDKs start background
+threads. Called from `settings.py`, they keep dj-spry from loading your settings ahead of
+time, because the preloader must not have threads when it forks. So every library module
+that reads settings when imported (django-ninja, unfold, allauth and many more) is imported
+again on each reload. dj-spry says so, with the lines that start them:
+
+```
+dj-spry: config/settings.py:479, 526 start threads (opentelemetry, sentry_sdk), so 233 library modules that read settings at import can't be preloaded: each reload imports them again. ...
+```
+
+Start them in an `AppConfig.ready()` instead, and keep their configuration in settings.
+`ready()` runs in every process that serves or works (`runserver`, `dev`, gunicorn workers,
+management commands) before any request. List the app first so it runs before the other
+apps' `ready()`:
+
+```python
+# config/apps.py
+from django.apps import AppConfig
+
+
+class ObservabilityConfig(AppConfig):
+    name = "config"
+    label = "observability"
+
+    def ready(self):
+        from django.conf import settings
+
+        if settings.SENTRY_DSN:
+            import sentry_sdk
+
+            sentry_sdk.init(dsn=settings.SENTRY_DSN, ...)
+```
+
+```python
+# settings.py
+INSTALLED_APPS = ["config.apps.ObservabilityConfig", ...]
+SENTRY_DSN = env("SENTRY_DSN", default="")
+```
+
+The one difference: errors raised while Django loads apps, before `ready()` runs, don't reach
+Sentry. A change to the settings file starts a fresh preloader that tries those modules again.
+
 ## Debugging
 
 `breakpoint()` and stepping through code from an IDE: use `manage.py runserver`. IDEs that
@@ -168,11 +212,8 @@ and still holds the port. debugpy is never preloaded.
 ## Known limitations
 
 * Unix only (`os.fork`); elsewhere `python -m dj_spry` runs stock `runserver`.
-* If your settings start a thread (`sentry_sdk.init()`, `logfire.configure()`), library
-  modules that read settings when imported can't be preloaded: loading the settings in the
-  preloader would start that thread there. dj-spry finds them all in one pass (settings are
-  blocked while it tests the rest) and tries again when your settings change. Learning in
-  the background also stops for a reload: a save never waits for it.
+* If your settings start a thread, see "Settings that start threads" below. Learning in the
+  background stops for a reload: a save never waits for it.
 * A module that starts a thread at import, Python or native (counted from the OS on macOS
   and Linux), is not preloaded. One whose thread has finished by the end of the import is:
   that's safe to fork. On macOS dj-spry sets `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` for

@@ -173,8 +173,11 @@ class Zygote:
                 result["blamed"].update(dict.fromkeys(result["needs_settings"], cause))
             else:
                 result["threaded"] += result["needs_settings"]
-            n = len(result["needs_settings"])
-            log(f"skip preloading {n} modules that read settings at import (your settings start a thread)")
+            log(
+                settings_threads_message(
+                    len(result["needs_settings"]), result["thread_starts"], cause, self.ns.project_dir
+                )
+            )
         result["ok"] = [*trusted, *result["ok"]]
         self.blamed.update(result["blamed"])
         bad = set(self.cache.bad) | set(result["threaded"])
@@ -449,6 +452,24 @@ class Zygote:
         finally:
             self.close_pending()
             self.stop_all()
+
+
+def settings_threads_message(n, starts, settings_path, project_dir):
+    """Say what in the settings starts threads, and what to do about it."""
+    modules = f"{n} library modules that read settings at import"
+    lines = sorted({s["line"] for s in starts if s.get("line")})
+    packages = sorted({s["package"] for s in starts if s.get("package")})
+    if not starts:  # found earlier (this is a later pass), or a native thread
+        return f"skip preloading {modules} (your settings start a thread)"
+    where = "your settings"
+    if settings_path and lines:
+        where = f"{os.path.relpath(settings_path, project_dir)}:{', '.join(map(str, lines))}"
+    owners = f" ({', '.join(packages)})" if packages else ""
+    return (
+        f"{where} start threads{owners}, so {modules} can't be preloaded: each reload imports "
+        "them again. Start those in an AppConfig.ready() to let dj-spry preload them "
+        '(README: "Settings that start threads").'
+    )
 
 
 LOOPBACK = ("127.", "::1", "::ffff:127.")

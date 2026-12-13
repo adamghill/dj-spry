@@ -136,6 +136,26 @@ def test_settings_that_start_a_thread_cost_one_more_round_not_one_per_module(dir
     assert result["needs_settings"] == ["reads_then_fails", "reads_settings", "swallows", "registers", "uses_registers"]
     assert result["threaded"] == [] and result["settings_threads"]
     assert [r["block_settings"] for r in rounds] == [False, True]
+    # what to tell the developer: the settings line that started it, and whose thread it is
+    assert [(s["line"], s["package"]) for s in result["thread_starts"]] == [(2, "time")]
+
+
+def test_the_message_says_what_in_settings_starts_threads(tmp_path):
+    from dj_spry.zygote import settings_threads_message
+
+    settings = str(tmp_path / "config" / "settings.py")
+    starts = [
+        {"line": 526, "package": "opentelemetry", "name": "OtelBatchSpanRecordProcessor"},
+        {"line": 479, "package": "sentry_sdk", "name": "sentry-sdk.BackgroundWorker"},
+        {"line": 526, "package": "opentelemetry", "name": "OtelPeriodicExportingMetricReader"},
+    ]
+    message = settings_threads_message(233, starts, settings, str(tmp_path))
+    assert message.startswith("config/settings.py:479, 526 start threads (opentelemetry, sentry_sdk), so 233")
+    assert "AppConfig.ready()" in message
+    # a later pass, or a native thread: no details, still a reason
+    assert settings_threads_message(3, [], settings, str(tmp_path)) == (
+        "skip preloading 3 library modules that read settings at import (your settings start a thread)"
+    )
 
 
 def test_learning_stops_between_rounds_when_a_reload_is_waiting(dirs, monkeypatch):

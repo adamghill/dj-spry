@@ -538,6 +538,12 @@ def test_settings_that_start_a_thread_keep_their_readers_out_until_they_change(p
             assert time.monotonic() < deadline, s.output()
             time.sleep(0.05)
         assert "would start a new thread" not in s.output(), s.output()
+        line = (
+            settings.read_text()
+            .splitlines()
+            .index("_t.Thread(target=lambda: _time.sleep(10**6), daemon=True).start()  # THREAD")
+        )
+        assert f"example_project/settings.py:{line + 1} start threads" in s.output(), s.output()
         edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
         wait_for(s.port, "/", lambda st, b: b == "v2")
         pinned = s.zygote()["pinned"]
