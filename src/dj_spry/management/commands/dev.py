@@ -3,6 +3,8 @@ import sys
 
 from django.core.management.base import BaseCommand
 
+from dj_spry import interpreter_flags
+
 # dj-spry's own options; every other argument goes to runserver untouched.
 OWN_OPTIONS = {"--watch": True, "--exclude": True, "--no-preload": False}  # option -> takes a value
 
@@ -38,7 +40,8 @@ class Command(BaseCommand):
         # project's real runserver command. manage.py already applied --settings.
         project_dir = os.path.dirname(os.path.abspath(argv[0]))
         own, rest = split_args(argv[2:])
-        args = [sys.executable, "-m", "dj_spry", "--project-dir", project_dir, "--argv0", argv[0], *own, "--", *rest]
+        args = [sys.executable, *interpreter_flags(), "-m", "dj_spry", "--project-dir", project_dir]
+        args += ["--argv0", argv[0], *own, "--", *rest]
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(sys.executable, args)

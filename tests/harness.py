@@ -60,29 +60,36 @@ def edit(path, old, new):
 
 
 class Server:
-    def __init__(self, project, mode="dj-spry", extra=()):
-        assert mode in MODES
+    def __init__(self, project, mode="dj-spry", extra=(), python_flags=(), unbuffered_env=True):
+        assert mode in (*MODES, "manage.py dev")
         self.project, self.mode = Path(project), mode
         self.state_dir = self.project / ".dj-spry-state"
         self.log_path = self.project / f"server-{mode}.log"
         self.port = free_port()
         self.cache_dir = str(self.project / ".dj_spry_cache")
         self.extra = list(extra)
+        self.python_flags = list(python_flags)
+        self.unbuffered_env = unbuffered_env
 
     def start(self):
         env = dict(os.environ)
         env.pop("PYTHONDONTWRITEBYTECODE", None)
         env["DJANGO_SETTINGS_MODULE"] = "example_project.settings"
         env["XDG_CACHE_HOME"] = str(self.project / ".cache-home")  # the fallback: never ~/.cache
-        env["PYTHONUNBUFFERED"] = "1"
+        if self.unbuffered_env:
+            env["PYTHONUNBUFFERED"] = "1"
+        else:
+            env.pop("PYTHONUNBUFFERED", None)
         addr = f"127.0.0.1:{self.port}"
-        if self.mode == "dj-spry":
+        if self.mode == "manage.py dev":
+            cmd = [sys.executable, *self.python_flags, "manage.py", "dev", addr]
+        elif self.mode == "dj-spry":
             cmd = [sys.executable, "-m", "dj_spry", "--project-dir", str(self.project)]
             cmd += ["--state-dir", str(self.state_dir), *self.extra, "--", addr]
         else:
             if self.mode == "stock+watchfiles":
                 env["EXAMPLE_WATCHFILES"] = "1"
-            cmd = [sys.executable, "manage.py", "runserver", addr]
+            cmd = [sys.executable, *self.python_flags, "manage.py", "runserver", addr]
         self.log = open(self.log_path, "w")  # noqa: SIM115 - open for the server's lifetime
         self.proc = subprocess.Popen(
             cmd, cwd=self.project, env=env, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True

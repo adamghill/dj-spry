@@ -120,5 +120,8 @@ never touches `~/.cache`.
   fails (ninja's "Converter 'uuidstr' is already registered" made 40 modules bad for good).
 - Settings readers marked bad instead of blamed on settings ->
   `test_settings_that_start_a_thread_keep_their_readers_out_until_they_change` fails.
+- Interpreter flags not passed on (`dj_spry.interpreter_flags`) -> the `manage.py dev` case of
+  `test_python_u_makes_a_print_in_a_view_show_at_once` fails. The harness sets
+  `PYTHONUNBUFFERED=1` unless told not to, which hid this.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

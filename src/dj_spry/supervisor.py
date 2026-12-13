@@ -25,7 +25,7 @@ import tempfile
 import time
 from pathlib import PurePosixPath
 
-from dj_spry import preload, state
+from dj_spry import interpreter_flags, preload, state
 
 WATCH_STEP_MS = 5
 OBJC_ADDED = "DJ_SPRY_SET_OBJC_FORK_SAFETY"  # dj-spry, not the user, set OBJC_DISABLE_INITIALIZE_FORK_SAFETY
@@ -352,7 +352,7 @@ class Supervisor:
 
     def start_zygote(self):
         r, w = os.pipe()
-        args = [sys.executable, "-m", "dj_spry.zygote", "--project-dir", self.project_dir]
+        args = [sys.executable, *interpreter_flags(), "-m", "dj_spry.zygote", "--project-dir", self.project_dir]
         args += ["--state-dir", self.state_dir, "--cmd-fd", str(r), "--sock-fd", str(self.sock.fileno())]
         args += ["--argv0", self.argv0]
         args += ["--no-preload"] if self.no_preload else []

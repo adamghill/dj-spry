@@ -548,6 +548,21 @@ def test_settings_that_start_a_thread_keep_their_readers_out_until_they_change(p
         wait_learned(s)
 
 
+@pytest.mark.parametrize("mode", ["stock", "manage.py dev"])
+def test_python_u_makes_a_print_in_a_view_show_at_once(project, mode):
+    # `python -u manage.py runserver` behind a pipe (concurrently, honcho, a log file): a
+    # print() reaches it at once. The processes dj-spry starts must keep the flag.
+    with open(project / "shop/views.py", "a") as f:
+        f.write('\n\ndef noisy(request):\n    print("PRINTED IN VIEW")\n    return HttpResponse("ok")\n')
+    edit(project / "example_project/urls.py", "urlpatterns = [", 'urlpatterns = [\n    path("noisy/", views.noisy),')
+    with Server(project, mode=mode, python_flags=["-u"], unbuffered_env=False) as s:
+        assert get(s.port, "/noisy/") == (200, "ok")
+        deadline = time.monotonic() + 2
+        while "PRINTED IN VIEW" not in s.output():
+            assert time.monotonic() < deadline, s.output()
+            time.sleep(0.05)
+
+
 def test_sigterm_stops_every_process(project):
     s = Server(project).start()
     try:
