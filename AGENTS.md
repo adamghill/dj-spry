@@ -24,6 +24,10 @@ never touches `~/.cache`.
 - **The zygote stays single-threaded and never calls `django.setup()`.** `fork()` copies only the
   calling thread; project models can only be imported after setup. Anything that starts a thread
   is excluded, and the zygote restarts (exit code 3) if one slips in.
+- **No thread is alive in the zygote when it forks**, counted from the OS (`preload.os_thread_count`:
+  native threads too). Threads that already finished are fine; on macOS that needs
+  `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` in the zygote (macOS checks "ever had a thread"),
+  which the supervisor sets and the child removes.
 - **The zygote never runs an import that fails.** Candidates are imported in a throwaway fork
   first (`preload.probe`); only clean ones are imported in the zygote. Cached modules skip the
   probe, so a failure among them marks the module bad and restarts the zygote.
@@ -87,6 +91,8 @@ never touches `~/.cache`.
   debugpy in the test dependencies).
 - Dotenv files not restarting the zygote -> `test_dotenv_edits_restart_with_new_settings` fails.
 - `--watch` paths ignored in `plan` -> `test_watch_option_restarts_on_files_outside_the_project` fails.
+- No `OBJC_DISABLE_INITIALIZE_FORK_SAFETY` for the zygote -> `test_a_library_that_ran_a_thread_at_import_can_be_preloaded`
+  fails on macOS (the objc abort when the reloaded child calls `getproxies()`).
 - Child's stderr not saved on a failed exit -> `test_a_crash_shows_its_error_in_the_browser_and_recovers`
   and `test_a_failed_system_check_shows_in_the_browser` fail.
 - No `drop_bytecode` in `on_changes` -> `test_a_same_size_edit_within_the_same_second_is_not_served_stale` fails.

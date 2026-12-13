@@ -82,6 +82,54 @@ def site_roots():
     return tuple(sorted({os.path.realpath(paths[k]) for k in ("purelib", "platlib") if paths.get(k)}))
 
 
+_mach = None
+
+
+def os_thread_count():
+    """Threads the OS sees in this process, native ones included (Python's count misses them)."""
+    global _mach
+    try:
+        return len(os.listdir("/proc/self/task"))  # Linux
+    except OSError:
+        pass
+    if sys.platform == "darwin":
+        try:
+            if _mach is None:
+                import ctypes
+
+                libc = ctypes.CDLL(None)
+                libc.task_threads.argtypes = [
+                    ctypes.c_uint,
+                    ctypes.POINTER(ctypes.POINTER(ctypes.c_uint)),
+                    ctypes.POINTER(ctypes.c_uint),
+                ]
+                libc.vm_deallocate.argtypes = [ctypes.c_uint, ctypes.c_size_t, ctypes.c_size_t]
+                # the live variable: a forked process has its own task port
+                _mach = (ctypes, libc, ctypes.c_uint.in_dll(libc, "mach_task_self_"))
+            ctypes, libc, task_self = _mach
+            task = task_self.value
+            threads, count = ctypes.POINTER(ctypes.c_uint)(), ctypes.c_uint()
+            if libc.task_threads(task, ctypes.byref(threads), ctypes.byref(count)) == 0:
+                n = count.value
+                for i in range(n):
+                    libc.mach_port_deallocate(task, threads[i])
+                size = n * ctypes.sizeof(ctypes.c_uint)
+                libc.vm_deallocate(task, ctypes.cast(threads, ctypes.c_void_p).value, size)
+                return n
+        except (OSError, AttributeError, ValueError):
+            pass
+    return threading.active_count()
+
+
+def thread_counts():
+    return threading.active_count(), os_thread_count()
+
+
+def more_threads(base):
+    """Whether a thread was started since ``thread_counts()`` returned ``base`` and is still alive."""
+    return any(now > then for now, then in zip(thread_counts(), base, strict=True))
+
+
 def under(path, roots):
     return any(path == r or path.startswith(r + os.sep) for r in roots)
 
@@ -189,7 +237,7 @@ def probe(names, roots, timeout=60.0):
         os.dup2(devnull, 2)
         result = {"ok": [], "failed": [], "threaded": [], "blamed": {}}
         try:
-            base = threading.active_count()
+            base = thread_counts()
             for name in names:
                 before = set(sys.modules)
                 try:
@@ -204,7 +252,7 @@ def probe(names, roots, timeout=60.0):
                     for leftover in set(sys.modules) - before:
                         del sys.modules[leftover]
                     continue
-                if threading.active_count() > base:
+                if more_threads(base):
                     result["threaded"].append(name)
                     break
                 result["ok"].append(name)

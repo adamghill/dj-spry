@@ -33,7 +33,6 @@ import select
 import signal
 import socket
 import sys
-import threading
 import time
 import traceback
 
@@ -168,14 +167,14 @@ class Zygote:
             name, cause = next(iter(result["blamed"].items()))
             log(f"not preloading {name} for now: it fails in {os.path.relpath(cause, self.ns.project_dir)}")
             self.save_session()
-        base = threading.active_count()
+        base = preload.thread_counts()
         for name in result["ok"]:
             try:
                 importlib.import_module(name)
             except BaseException:  # noqa: BLE001 - restart rather than fork from a half import
                 self.cache.bad = sorted(bad)
                 self.restart_without(name, "failed")
-            if threading.active_count() > base:
+            if preload.more_threads(base):
                 self.cache.bad = sorted(bad)
                 self.restart_without(name, "started a thread")
         modules = list(dict.fromkeys([*self.cache.modules, *result["ok"]]))

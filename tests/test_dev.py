@@ -444,6 +444,41 @@ def test_a_same_size_edit_within_the_same_second_is_not_served_stale(server, pro
     wait_for(server.port, "/", lambda s, b: b == "v3", timeout=5)
 
 
+def test_a_library_that_ran_a_thread_at_import_can_be_preloaded(project):
+    # Like OpenTelemetry's SDK (logfire): a thread pool runs during import and is gone after.
+    # On macOS, a child forked from a process that ever had a thread aborts when it first
+    # initializes an Objective-C class, which proxy lookup (requests, httpx, urllib) does.
+    import sysconfig
+
+    lib = Path(sysconfig.get_paths()["purelib"]) / "zz_djspry_transient_thread.py"
+    lib.write_text(
+        "from concurrent.futures import ThreadPoolExecutor\n\n"
+        "with ThreadPoolExecutor(max_workers=1) as pool:\n"
+        "    VALUE = pool.submit(lambda: 'ran').result()\n"
+    )
+    with open(project / "shop/views.py", "a") as f:
+        f.write(
+            "\n\nimport urllib.request\n\nimport zz_djspry_transient_thread\n\n\n"
+            "def proxies(request):\n    urllib.request.getproxies()\n"
+            "    return HttpResponse(zz_djspry_transient_thread.VALUE)\n"
+        )
+    edit(
+        project / "example_project/urls.py", "urlpatterns = [", 'urlpatterns = [\n    path("proxies/", views.proxies),'
+    )
+    try:
+        with Server(project) as s:
+            assert get(s.port, "/proxies/") == (200, "ran")
+            deadline = time.monotonic() + 20
+            while str(lib) not in s.zygote().get("pinned", []):  # preloaded after learning
+                assert time.monotonic() < deadline, s.output()
+                time.sleep(0.05)
+            edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+            wait_for(s.port, "/", lambda st, b: b == "v2")
+            assert get(s.port, "/proxies/") == (200, "ran"), s.output()
+    finally:
+        lib.unlink(missing_ok=True)
+
+
 def test_sigterm_stops_every_process(project):
     s = Server(project).start()
     try:

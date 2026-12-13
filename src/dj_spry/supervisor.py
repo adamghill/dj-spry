@@ -27,6 +27,7 @@ from pathlib import PurePosixPath
 from dj_spry import preload, state
 
 WATCH_STEP_MS = 20
+OBJC_ADDED = "DJ_SPRY_SET_OBJC_FORK_SAFETY"  # dj-spry, not the user, set OBJC_DISABLE_INITIALIZE_FORK_SAFETY
 PACKAGES_SETTLE_SECONDS = 1.0  # site-packages unchanged this long: the install is done
 
 IGNORED_DIRS = {
@@ -282,7 +283,15 @@ class Supervisor:
         args += [f"--pythonpath={self.pythonpath}"] if self.pythonpath else []
         args += [f"--exclude={e}" for e in self.exclude]
         fds = (r, self.sock.fileno())
-        self.zygote = subprocess.Popen([*args, "--", *self.runserver_args], pass_fds=fds, cwd=self.project_dir)
+        env = None
+        if sys.platform == "darwin" and "OBJC_DISABLE_INITIALIZE_FORK_SAFETY" not in os.environ:
+            # macOS aborts a forked child that initializes an Objective-C class (proxy lookup
+            # does) if the parent ever had a second thread, even one long gone: importing
+            # OpenTelemetry's SDK runs a short-lived thread pool. The zygote checks that no
+            # thread is alive when it forks, which is what matters; the child takes the
+            # variable out again, so its own subprocesses keep the default.
+            env = {**os.environ, "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES", OBJC_ADDED: "1"}
+        self.zygote = subprocess.Popen([*args, "--", *self.runserver_args], pass_fds=fds, cwd=self.project_dir, env=env)
         os.close(r)
         self.cmd_w = w
         self.started_zygote_at = time.time()

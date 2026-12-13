@@ -88,3 +88,28 @@ def test_cache_is_dropped_when_the_environment_changes(tmp_path, monkeypatch):
     with open(path, "w") as f:
         json.dump({**data, "env": "a package was upgraded"}, f)
     assert load() == ([], [])
+
+
+def test_thread_counting_sees_live_threads_only():
+    import threading
+    import time
+
+    base = preload.thread_counts()
+    assert preload.os_thread_count() >= 1
+    t = threading.Thread(target=time.sleep, args=(0.3,))
+    t.start()
+    assert preload.more_threads(base)
+    t.join()
+    assert not preload.more_threads(base)  # a finished thread doesn't make a fork unsafe
+
+
+def test_a_fork_has_one_os_thread():
+    preload.os_thread_count()  # initialized in the parent, as in the zygote
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.write(w, str(preload.os_thread_count()).encode())
+        os._exit(0)
+    os.close(w)
+    os.waitpid(pid, 0)
+    assert os.read(r, 16) == b"1"

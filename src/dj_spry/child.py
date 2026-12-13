@@ -289,6 +289,8 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
     # Stock runs the server in the reloader's inner process, which has RUN_MAIN set;
     # projects use it to do things once (start a debugger, open a browser).
     os.environ["RUN_MAIN"] = "true"
+    if os.environ.pop("DJ_SPRY_SET_OBJC_FORK_SAFETY", None):  # see Supervisor.start_zygote
+        os.environ.pop("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", None)
     signal.signal(signal.SIGINT, signal.default_int_handler)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     if changes_fd is not None:

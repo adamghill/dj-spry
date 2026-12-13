@@ -162,9 +162,14 @@ and still holds the port. debugpy is never preloaded.
 ## Known limitations
 
 * Unix only (`os.fork`); elsewhere `python -m dj_spry` runs stock `runserver`.
-* Thread detection sees Python threads only; a native extension that starts OS threads at
-  import time is not detected. `--exclude MODULE` keeps a module out of the zygote and
-  `--no-preload` turns preloading off.
+* A module that starts a thread at import, Python or native (counted from the OS on macOS
+  and Linux), is not preloaded. One whose thread has finished by the end of the import is:
+  that's safe to fork. On macOS dj-spry sets `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` for
+  the zygote, because macOS otherwise aborts a child forked from any process that ever had a
+  thread once it touches an Objective-C class (proxy lookup does), and importing
+  OpenTelemetry's SDK (logfire) runs a brief thread pool. Server processes take the variable
+  out again, so subprocesses your code starts keep macOS's default. `--exclude MODULE` keeps
+  a module out of the zygote and `--no-preload` turns preloading off.
 * A library imported before `django.setup()` that silently behaves differently when apps
   aren't ready (instead of raising) would be preloaded in that state. None found so far.
   Signal receivers and system checks registered by preloaded modules are registered earlier
