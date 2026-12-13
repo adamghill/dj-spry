@@ -42,6 +42,33 @@ def server_name(host, state_dir):
     return names[host]
 
 
+class _TailTee:
+    """Stands in for ``sys.stderr``: writes through, and keeps the last ``limit`` characters."""
+
+    def __init__(self, stream, limit=64 * 1024):
+        self._stream, self._limit, self._parts, self._size = stream, limit, [], 0
+
+    def write(self, s):
+        self._parts.append(s)
+        self._size += len(s)
+        if self._size > 2 * self._limit:
+            kept = "".join(self._parts)[-self._limit :]
+            self._parts, self._size = [kept], len(kept)
+        return self._stream.write(s)
+
+    def text(self):
+        return "".join(self._parts)[-self._limit :]
+
+    def __getattr__(self, name):  # flush, fileno, isatty, encoding...
+        return getattr(self._stream, name)
+
+
+def capture_stderr():
+    """Keep what this child prints to stderr (tracebacks, system check errors), for the 503 page."""
+    sys.stderr = _TailTee(sys.stderr)
+    return sys.stderr
+
+
 def tracking_handler(base):
     """The runserver request handler, telling the server when a request is in progress."""
 

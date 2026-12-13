@@ -70,8 +70,11 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
   uses it to refresh the browser on template and static file changes; the example project uses it.
 * **No "connection refused" during a reload.** The supervisor binds the socket once and every
   zygote and child inherits it, so requests made during a reload, even one that starts a new
-  zygote, wait for the new child. If the child dies (a syntax error), the zygote answers `503`
-  with a pointer to the terminal until the next save.
+  zygote, wait for the new child. If the child dies (a syntax error, a failed system check), the zygote answers
+  `503` with the error as the terminal showed it, exception line first. Browsers get a page
+  that reloads itself once the server is back; other clients get plain text. The error is
+  shown only to requests from the same machine, so a server on `0.0.0.0` doesn't hand
+  tracebacks to the network.
 * **No dropped requests either.** The old child stops accepting and finishes the requests it
   has in progress (up to 2 s) while the new one starts; stock kills them. Streaming responses
   other than files (server-sent events, like browser-reload's) are not waited for, so a

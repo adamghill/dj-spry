@@ -87,6 +87,8 @@ never touches `~/.cache`.
   debugpy in the test dependencies).
 - Dotenv files not restarting the zygote -> `test_dotenv_edits_restart_with_new_settings` fails.
 - `--watch` paths ignored in `plan` -> `test_watch_option_restarts_on_files_outside_the_project` fails.
+- Child's stderr not saved on a failed exit -> `test_a_crash_shows_its_error_in_the_browser_and_recovers`
+  and `test_a_failed_system_check_shows_in_the_browser` fail.
 - No `drop_bytecode` in `on_changes` -> `test_a_same_size_edit_within_the_same_second_is_not_served_stale` fails.
 - `.dj_spry_cache` not ignored by the watcher -> `test_cache_writes_are_not_changes_even_when_the_project_watches_everything`
   fails (a restart loop). That test also caught the state dir being watched when inside the project.

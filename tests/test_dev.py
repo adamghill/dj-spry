@@ -517,3 +517,36 @@ if sys.platform == "darwin":
         child = int(pid(server))
         ppid = int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(child)]).strip())
         assert ppid == server.zygote()["pid"]
+
+
+def test_a_crash_shows_its_error_in_the_browser_and_recovers(server, project):
+    views = project / "shop/views.py"
+    edit(views, 'MESSAGE = "v1"', 'MESSAGE = "v2" +')
+    _status, body = wait_for(server.port, "/", lambda s, b: s == 503)
+    assert "SyntaxError" in body and "shop/views.py" in body  # plain text for non-browsers
+    page = get_html(server.port, "/")
+    assert page[0] == 503
+    assert "<pre>" in page[1] and "SyntaxError" in page[1] and "location.reload()" in page[1]
+    edit(views, 'MESSAGE = "v2" +', 'MESSAGE = "v2"')
+    wait_for(server.port, "/", lambda s, b: b == "v2")
+
+
+def test_a_failed_system_check_shows_in_the_browser(server, project):
+    with open(project / "shop/admin.py", "a") as f:
+        f.write(
+            "\nadmin.site.unregister(Item)\n\n\n@admin.register(Item)\n"
+            "class ItemAdmin(admin.ModelAdmin):\n    list_display = ['missing']\n"
+        )
+    _status, body = wait_for(server.port, "/", lambda s, b: s == 503)
+    assert "SystemCheckError" in body and "admin.E108" in body
+    assert "\x1b[" not in body  # no terminal colors
+
+
+def get_html(port, path):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("GET", path, headers={"Accept": "text/html,*/*"})
+        r = conn.getresponse()
+        return r.status, r.read().decode()
+    finally:
+        conn.close()

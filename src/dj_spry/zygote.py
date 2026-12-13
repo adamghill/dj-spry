@@ -287,13 +287,19 @@ class Zygote:
         sys.stdout.flush()
         sys.stderr.flush()
         r, w = os.pipe()
+        try:
+            os.unlink(os.path.join(self.state_dir, state.CHILD_ERROR))
+        except FileNotFoundError:
+            pass
         pid = os.fork()
         if pid == 0:  # pragma: no cover - runs in the child
-            code = 1
+            code, output = 1, None
             try:
                 for fd in (self.ns.cmd_fd, w, self.req_r):
                     os.close(fd)
                 from dj_spry import child
+
+                output = child.capture_stderr()
 
                 child.main(self.sock.fileno(), self.ns.runserver_args, self.state_dir, started, r, self.req_w)
                 code = 0
@@ -310,6 +316,8 @@ class Zygote:
                     atexit._run_exitfuncs()
                     sys.stdout.flush()
                     sys.stderr.flush()
+                    if code and output is not None:  # for the 503 page
+                        state.write_json(self.state_dir, state.CHILD_ERROR, {"output": output.text()})
                 finally:
                     os._exit(code)
         os.close(r)
@@ -328,20 +336,15 @@ class Zygote:
         self.pending[conn] = time.monotonic() + 5
 
     def unavailable(self, conn):
-        """Answer a request that arrived while no child was serving with a short 503."""
+        """Answer a request that arrived while no child was serving with a 503 and the error."""
         del self.pending[conn]
         with conn:
             try:
-                conn.recv(65536)
-                body = (
-                    f"dj-spry: the Django server process exited (code {self.last_exit}).\n"
-                    "See the terminal for the error; save a file to reload.\n"
-                ).encode()
+                request = conn.recv(65536)
+                peer = conn.getpeername()[0]
+                error = state.read_json(self.state_dir, state.CHILD_ERROR) or {}
                 conn.settimeout(1)
-                conn.sendall(
-                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n"
-                    b"Retry-After: 1\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
-                )
+                conn.sendall(unavailable_response(request, peer, self.last_exit, error.get("output", "")))
             except OSError:
                 pass
 
@@ -415,6 +418,60 @@ class Zygote:
         finally:
             self.close_pending()
             self.stop_all()
+
+
+LOOPBACK = ("127.", "::1", "::ffff:127.")
+
+RECOVER_SCRIPT = """<script>
+// Reload once the server is back: poll without reloading, so a long traceback stays put.
+setInterval(async () => {
+  try {
+    const r = await fetch(location.href, {method: "HEAD", cache: "no-store"});
+    if (r.status !== 503) location.reload();
+  } catch (e) {}
+}, 1000);
+</script>"""
+
+
+def unavailable_response(request, peer, last_exit, output):
+    """The 503 for a request made while no server child runs (it crashed: a syntax error, a failed
+    check). What the child printed is shown only to the same machine: a server bound to 0.0.0.0
+    must not hand tracebacks to the network. Browsers get a page that reloads on recovery."""
+    local = peer.startswith(LOOPBACK)
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output).strip() if local else ""  # no terminal colors
+    title = f"dj-spry: the Django server process exited (code {last_exit})"
+    headline = output.splitlines()[-1] if output else ""  # the exception, after a long traceback
+    hint = (
+        "Fix the error and save; this page reloads when the server is back."
+        if output
+        else ("See the terminal for the error; save a file to reload.")
+    )
+    accept = b""
+    for line in request.split(b"\r\n")[1:]:
+        if line.lower().startswith(b"accept:"):
+            accept = line.lower()
+    if b"text/html" in accept:
+        import html
+
+        detail = f"<pre>{html.escape(output)}</pre>" if output else ""
+        body = (
+            f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title>"
+            "<style>body{font:14px/1.5 system-ui,sans-serif;margin:2em;color:#222}"
+            "pre{background:#f6f6f6;padding:1em;overflow:auto;font:13px/1.45 ui-monospace,monospace}</style>"
+            f"</head><body><h1 style='font-size:1.3em'>{html.escape(title)}</h1>"
+            + (f"<p style='font-size:1.15em;color:#b00020'><b>{html.escape(headline)}</b></p>" if headline else "")
+            + f"<p>{hint}</p>{detail}"
+            f"{RECOVER_SCRIPT}</body></html>"
+        )
+        kind = b"text/html"
+    else:
+        body = f"{title}\n" + (f"{headline}\n" if headline else "") + f"{hint}\n" + (f"\n{output}\n" if output else "")
+        kind = b"text/plain"
+    data = body.encode()
+    return (
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: %s; charset=utf-8\r\nCache-Control: no-store\r\n"
+        b"Retry-After: 1\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s" % (kind, len(data), data)
+    )
 
 
 def main(argv=None):
