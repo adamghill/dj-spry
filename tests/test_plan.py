@@ -17,17 +17,18 @@ WATCH = {
         [f"{P}/locale", f"{P}/locale", ["**/*.mo"]],  # Django's translation receiver
         ["/tmp/proj/static", f"{P}/static", ["**/*"]],  # registered through a symlink
     ],
-    "files": [[f"{P}/.env", f"{P}/.env"]],
+    "files": [[f"{P}/config.yaml", f"{P}/config.yaml"]],
 }
 
 
-def decide(paths, *, pinned=(SETTINGS, LIB), ready=True):
+def decide(paths, *, pinned=(SETTINGS, LIB), ready=True, extra=()):
     return plan(
         set(paths),
         pinned=set(pinned),
         child_files={VIEWS, SETTINGS, LIB},
         watch=WATCH,
         child_ready=ready,
+        extra=extra,
     )
 
 
@@ -46,7 +47,7 @@ def test_settings_not_pinned_restarts_only_the_child():
 
 def test_watched_files_go_to_the_child_for_file_changed():
     assert decide([TEMPLATE]) == ("changed", [TEMPLATE])
-    assert decide([MO, f"{P}/.env"]) == ("changed", [f"{P}/.env", MO])
+    assert decide([MO, f"{P}/config.yaml"]) == ("changed", [f"{P}/config.yaml", MO])
 
 
 def test_watched_files_are_sent_as_the_receiver_registered_them():
@@ -113,3 +114,20 @@ def test_under_respects_path_boundaries():
     assert preload.under("/venv/site-packages/a.py", ("/venv/site-packages",))
     assert not preload.under("/venv/site-packages-old/a.py", ("/venv/site-packages",))
     assert not preload.under(os.path.join(P, "a.py"), ("/venv/site-packages",))
+
+
+def test_dotenv_files_restart_the_zygote():
+    for name in (".env", ".env.local", ".env.production", ".env.keys"):
+        assert decide([f"{P}/{name}"]) == ("zygote", f"{P}/{name}")
+        assert decide([f"{P}/{name}"], ready=False) == ("zygote", f"{P}/{name}")
+    assert decide([f"{P}/config/.env"]) == ("zygote", f"{P}/config/.env")
+    for name in (".envrc", "env.py", ".environment", "x.env"):
+        assert decide([f"{P}/{name}"]) == (None, None)
+
+
+def test_watch_paths_restart_the_zygote():
+    extra = ["/etc/app/config.yaml", "/srv/conf"]
+    assert decide(["/etc/app/config.yaml"], extra=extra) == ("zygote", "/etc/app/config.yaml")
+    assert decide(["/srv/conf/a/b.toml"], extra=extra) == ("zygote", "/srv/conf/a/b.toml")
+    assert decide(["/srv/conference.toml"], extra=extra) == (None, None)
+    assert decide([f"{P}/config.yaml"], extra=[f"{P}/config.yaml"]) == ("zygote", f"{P}/config.yaml")

@@ -77,12 +77,23 @@ def watched_as(path, watch):
     return None
 
 
-def plan(paths, *, pinned, child_files, watch, child_ready):
+def is_env_file(path):
+    """``.env`` and ``.env.*`` (dotenvx: ``.env.local``, ``.env.production``, ``.env.keys``)."""
+    name = os.path.basename(path)
+    return name == ".env" or name.startswith(".env.")
+
+
+def under_any(path, roots):
+    return any(path == r or path.startswith(r + os.sep) for r in roots)
+
+
+def plan(paths, *, pinned, child_files, watch, child_ready, extra=()):
     """What to do about changed ``paths``: ``(action, detail)`` or ``(None, None)``.
 
-    * "zygote" / "child", with the path that decided it: a file the zygote loaded, or a
-      module the child imported (any ``.py`` when the child is not up, as stock watches
-      the files whose import failed).
+    * "zygote" / "child", with the path that decided it: a file the zygote loaded, a dotenv
+      file or a path given with ``--watch`` (``extra``; settings may read them, and the
+      zygote may hold settings), or a module the child imported (any ``.py`` when the child
+      is not up, as stock watches the files whose import failed).
     * "changed", with the paths as registered: files ``autoreload_started`` receivers
       watch (Django's templates and translations among them). The child sends
       ``file_changed`` for each, as stock does, and asks for a restart if no receiver
@@ -91,7 +102,7 @@ def plan(paths, *, pinned, child_files, watch, child_ready):
     """
     paths = sorted(paths)
     for p in paths:
-        if p in pinned:
+        if p in pinned or is_env_file(p) or under_any(p, extra):
             return "zygote", p
     for p in paths:
         if p.endswith(".py") and (not child_ready or p in child_files):
@@ -112,9 +123,13 @@ class Watcher:
     polling. Library files outside the project (site-packages) are stat-polled.
     """
 
-    def __init__(self, project_dir, external_files):
+    def __init__(self, project_dir, external_files, extra=()):
         self.project_dir = project_dir
         self.external_files = external_files  # callable -> iterable of paths
+        # --watch paths outside the project: OS events if they exist now, else polled.
+        outside = [p for p in extra if not under_any(p, [project_dir])]
+        self.extra_watched = [p for p in outside if os.path.exists(p)]
+        self.extra_polled = [p for p in outside if not os.path.exists(p)]
         self.mtimes = {}
         try:
             import watchfiles
@@ -147,15 +162,31 @@ class Watcher:
             # A batch is yielded once ``step`` ms pass with no new event, so detection takes
             # about two steps: 50 (the default) measured ~100 ms on macOS, 20 measured ~40.
             # Saves split across steps cost an extra fork, which is cheap here.
+            self._stat(self.extra_polled)
             for changes in self.watchfiles.watch(
-                self.project_dir, step=WATCH_STEP_MS, rust_timeout=1000, yield_on_timeout=True, raise_interrupt=True
+                self.project_dir,
+                *self.extra_watched,
+                step=WATCH_STEP_MS,
+                rust_timeout=1000,
+                yield_on_timeout=True,
+                raise_interrupt=True,
             ):
-                yield {os.path.realpath(p) for _, p in changes} | self._stat(self.external_files())
+                changed = {os.path.realpath(p) for _, p in changes}
+                yield changed | self._stat(self.external_files()) | self._stat(self.extra_polled)
         else:
-            self._stat(self._project_files())
+            polled = lambda: [*self._project_files(), *self._extra_files()]
+            self._stat(polled())
             while True:
                 time.sleep(0.5)
-                yield self._stat(self._project_files()) | self._stat(self.external_files())
+                yield self._stat(polled()) | self._stat(self.external_files())
+
+    def _extra_files(self):
+        for p in [*self.extra_watched, *self.extra_polled]:
+            if os.path.isdir(p):
+                for root, _, files in os.walk(p):
+                    yield from (os.path.join(root, f) for f in files)
+            else:
+                yield p
 
 
 class Supervisor:
@@ -170,6 +201,7 @@ class Supervisor:
         pythonpath=None,
         no_preload=False,
         exclude=(),
+        watch=(),
     ):
         self.project_dir = project_dir
         self.state_dir = state_dir
@@ -181,6 +213,7 @@ class Supervisor:
         self.pythonpath = pythonpath
         self.no_preload = no_preload
         self.exclude = list(exclude)
+        self.watch = [os.path.realpath(p) for p in watch]
         self.zygote = None
         self.cmd_w = None
         self.started_zygote_at = None
@@ -299,6 +332,7 @@ class Supervisor:
             child_files={f for _, f in rep.get("modules", []) if f},
             watch=rep.get("watch", {}),
             child_ready=bool(current) and rep.get("pid") == current,
+            extra=self.watch,
         )
         if action == "changed":
             self.send(f"changed {json.dumps(path)}")  # the child logs if it needs replacing
@@ -307,15 +341,18 @@ class Supervisor:
             return
         shown = os.path.relpath(path, self.project_dir)
         if action == "zygote":
-            log(f"{shown} changed, reloading (it is preloaded: starting a new zygote)")
+            why = "it is preloaded" if path in z.get("pinned", []) else "settings may read it"
+            log(f"{shown} changed, reloading ({why}: starting a new zygote)")
             self.restart_zygote(ts, fresh=True)
         elif action == "child":
             log(f"{shown} changed, reloading")
             self.send(f"fork {ts}")
 
     def run(self):
-        watcher = Watcher(self.project_dir, self.external_files)
+        watcher = Watcher(self.project_dir, self.external_files, self.watch)
         log(f"watching {self.project_dir} with {watcher.kind}")
+        if self.watch:
+            log("also watching " + ", ".join(os.path.relpath(w, self.project_dir) for w in self.watch))
         self.start_zygote()
         self.send(f"fork {time.time()}")
         for changed in watcher:
@@ -335,6 +372,13 @@ def main(argv=None):
     p.add_argument("--state-dir", help="where processes exchange state (default: a temp dir)")
     p.add_argument("--no-preload", action="store_true", help="fork from a bare interpreter")
     p.add_argument("--exclude", action="append", default=[], help="module (and submodules) never to preload")
+    p.add_argument(
+        "--watch",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="file or directory whose changes restart the server and zygote (.env and .env.* always do)",
+    )
     p.add_argument("--argv0", default="manage.py", help=argparse.SUPPRESS)
     p.add_argument("runserver_args", nargs=argparse.REMAINDER, help="arguments for runserver, after --")
     ns = p.parse_args(sys.argv[1:] if argv is None else argv)
@@ -362,6 +406,7 @@ def main(argv=None):
         pythonpath=pythonpath,
         no_preload=ns.no_preload,
         exclude=ns.exclude,
+        watch=ns.watch,
     )
     try:
         sup.run()

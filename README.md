@@ -10,6 +10,14 @@ pip install -e .
 python manage.py dev                 # same arguments as runserver
 ```
 
+`dev` takes its own options too, anywhere among runserver's:
+
+| option | |
+|---|---|
+| `--watch PATH` | restart (new zygote and server) when this file, or anything under this directory, changes. Repeatable. For config your settings read from outside the project, like a shared `../.env`. |
+| `--exclude MODULE` | never preload this module or its submodules |
+| `--no-preload` | fork from a bare interpreter |
+
 ## Measured
 
 Example project (`example/`: admin, DRF, django-ninja), Django 6.1, Python 3.14, macOS.
@@ -87,6 +95,14 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
   migration files (names, sizes, mtimes), the rows in `django_migrations`, and the default
   database, `INSTALLED_APPS`, `AUTH_USER_MODEL` and `MIGRATION_MODULES` settings. Skipped only
   after a check that found nothing to report, so the warning shows exactly when stock shows it.
+
+## Environment files
+
+`.env` and `.env.*` files in the project (`.env.local`, `.env.production`, `.env.keys`:
+dotenvx's naming) restart the server with a new zygote when they change or appear. Stock
+doesn't watch them, but its next restart re-runs `settings.py`; dj-dev's zygote may hold
+settings loaded before the change, so without this an edit to `.env` would be ignored until
+dj-dev was restarted. Dotenv files outside the project directory need `--watch`.
 
 ## Apps that override `runserver`
 

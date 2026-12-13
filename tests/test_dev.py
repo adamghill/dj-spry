@@ -365,6 +365,42 @@ def test_installing_a_package_starts_a_fresh_zygote(project, tmp_path):
         pth.unlink(missing_ok=True)
 
 
+def test_dotenv_edits_restart_with_new_settings(project):
+    # Settings read dotenv files; django-ninja loads settings in the zygote, so only a new
+    # zygote sees a change.
+    (project / ".env").write_text("from-env\n")
+    with open(project / "example_project/settings.py", "a") as f:
+        f.write(
+            "\nGREETING = (BASE_DIR / '.env').read_text().strip()\n"
+            "if (BASE_DIR / '.env.local').exists():\n"
+            "    GREETING = (BASE_DIR / '.env.local').read_text().strip()\n"
+        )
+    with Server(project) as s:
+        assert get(s.port, "/greeting/") == (200, "from-env")
+        (project / ".env").write_text("edited\n")
+        wait_for(s.port, "/greeting/", lambda st, b: b == "edited")
+        (project / ".env.local").write_text("local\n")  # dotenvx-style, created while running
+        wait_for(s.port, "/greeting/", lambda st, b: b == "local")
+
+
+def test_watch_option_restarts_on_files_outside_the_project(project, tmp_path):
+    present, missing = tmp_path / "shared.cfg", tmp_path / "later.cfg"
+    present.write_text("shared\n")
+    with open(project / "example_project/settings.py", "a") as f:
+        f.write(
+            f"\nfrom pathlib import Path as _P\n"
+            f"GREETING = _P({str(present)!r}).read_text().strip()\n"
+            f"if _P({str(missing)!r}).exists():\n"
+            f"    GREETING = _P({str(missing)!r}).read_text().strip()\n"
+        )
+    with Server(project, extra=["--watch", str(present), "--watch", str(missing)]) as s:
+        assert get(s.port, "/greeting/") == (200, "shared")
+        present.write_text("shared-edited\n")  # exists at start: OS events
+        wait_for(s.port, "/greeting/", lambda st, b: b == "shared-edited")
+        missing.write_text("created\n")  # missing at start: polled
+        wait_for(s.port, "/greeting/", lambda st, b: b == "created")
+
+
 def test_sigterm_stops_every_process(project):
     s = Server(project).start()
     try:

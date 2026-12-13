@@ -50,6 +50,9 @@ They set `XDG_CACHE_HOME` so the preload cache doesn't touch `~/.cache`.
   (debugpy: `listen()` in a child crashes).
 - **A runserver whose server isn't a socketserver is refused** (`child.unsupported`): the child
   exits with `state.EXIT_UNSUPPORTED`, and the zygote and supervisor pass it on and stop.
+- **Dotenv files (`.env`, `.env.*`) and `--watch` paths restart the zygote** (`supervisor.plan`):
+  settings may read them, and the zygote may hold settings. `manage.py dev` takes dj-dev's own
+  options out of its arguments (`dev.split_args`); the rest go to runserver.
 - **A change to installed packages starts a fresh zygote** (`Supervisor.check_packages`), after
   site-packages' mtime has been stable for `PACKAGES_SETTLE_SECONDS`, so no zygote starts
   mid-install.
@@ -81,6 +84,8 @@ They set `XDG_CACHE_HOME` so the preload cache doesn't touch `~/.cache`.
 - Zygote ignores `EXIT_UNSUPPORTED` -> `test_a_runserver_with_its_own_server_stops_with_a_clear_message` fails.
 - debugpy preloaded -> `debugpy.listen` crashes the child after a reload (checked by hand: no
   debugpy in the test dependencies).
+- Dotenv files not restarting the zygote -> `test_dotenv_edits_restart_with_new_settings` fails.
+- `--watch` paths ignored in `plan` -> `test_watch_option_restarts_on_files_outside_the_project` fails.
 - No `check_packages` in the supervisor loop -> `test_installing_a_package_starts_a_fresh_zygote` fails.
 - URL memo handing out its stored lists -> `test_url_memo_hands_out_fresh_objects` fails.
 - Migrations key ignoring `django_migrations` rows -> `test_migration_check_is_skipped_only_while_nothing_changed`
