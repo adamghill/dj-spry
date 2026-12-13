@@ -256,9 +256,9 @@ class Cache:
     """
 
     def __init__(self, project_dir):
-        base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-        key = hashlib.sha1(f"{os.path.realpath(project_dir)}|{sys.executable}".encode()).hexdigest()[:16]
-        self.path = os.path.join(base, "dj-dev", f"{key}.json")
+        from dj_dev.speedups import cache_path
+
+        self.path = cache_path(project_dir, ".json")
         self.env = environment()
         self.modules, self.bad = [], []
         try:

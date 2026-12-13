@@ -4,16 +4,18 @@ import glob
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from harness import Server, copy_example, edit, get, wait_for
 
-from dj_dev import child
+from dj_dev import child, state
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="dj-dev needs os.fork()")
 
@@ -206,7 +208,7 @@ def test_broken_settings_do_not_keep_libraries_out_for_good(server, project):
     edit(settings, 'GREETING = "hello" +', 'GREETING = "bonjour"')
     wait_for(server.port, "/greeting/", lambda s, b: b == "bonjour")
     wait_learned(server)  # ninja is preloaded again
-    (cache,) = glob.glob(os.path.join(server.cache_dir, "dj-dev", "*.json"))
+    (cache,) = glob.glob(os.path.join(server.cache_dir, "dj-dev", "[0-9a-f]" * 16 + ".json"))
     with open(cache) as f:
         assert not [m for m in json.load(f)["bad"] if m.split(".")[0] in ("ninja", "rest_framework")]
 
@@ -277,6 +279,40 @@ def test_a_watched_file_no_receiver_handles_restarts_the_server(server, project)
     before = pid(server)
     (project / "watched.txt").write_text("two\n")  # added to extra_files by shop's receiver
     wait_for(server.port, "/pid/", lambda s, b: s == 200 and b != before)
+
+
+def reload_view(server, project, n):
+    """Edit the view to MESSAGE v{n}; return once a new server child serves it and has reported."""
+    time.sleep(1.1)  # same-size edits within a second can reuse a stale .pyc (stock too)
+    views = project / "shop/views.py"
+    views.write_text(views.read_text().replace(f'MESSAGE = "v{n - 1}"', f'MESSAGE = "v{n}"'))
+    wait_for(server.port, "/", lambda s, b: b == f"v{n}")
+    child_pid = int(pid(server))
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        rep = state.read_json(str(server.state_dir), state.CHILD_REPORT) or {}
+        if rep.get("pid") == child_pid:
+            return rep
+        time.sleep(0.02)
+    raise AssertionError(f"child {child_pid} never reported")
+
+
+def test_url_lookups_are_memoized_across_reloads(server, project):
+    status, body = get(server.port, "/admin/login/")
+    assert status == 200 and 'action="/admin/login/"' in body
+    deadline = time.monotonic() + 5  # saved just after the response
+    while not (memo := glob.glob(os.path.join(server.cache_dir, "dj-dev", "*-urls.json"))):
+        assert time.monotonic() < deadline, "no URL memo saved after a request that reversed URLs"
+        time.sleep(0.02)
+    patterns = json.loads(Path(memo[0]).read_text())["patterns"]
+    assert any("admin" in p for p in patterns)
+    reload_view(server, project, 2)
+
+    def page(body):
+        return re.sub(r'name="csrfmiddlewaretoken" value="[^"]*"', "", body)
+
+    status2, body2 = get(server.port, "/admin/login/")  # URLs reversed from the memo
+    assert (status2, page(body2)) == (status, page(body))
 
 
 def test_sigterm_stops_every_process(project):

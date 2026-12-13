@@ -73,6 +73,10 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
   file is broken (django-ninja reads settings at import time), it is kept out only until that
   file changes. Only failures of the library's own (it needs `django.setup()`) are cached. The
   cache is dropped when a package is installed, upgraded or removed.
+* **URL reversing doesn't start from scratch after a reload.** The first `reverse()` or
+  `{% url %}` after a reload makes Django turn every URL regex into reverse-lookup templates;
+  with many ModelAdmins that is thousands of patterns. The results depend only on the pattern
+  text, so the child memoizes them and saves the ones it used to the cache for the next child.
 
 ## Apps that override `runserver`
 

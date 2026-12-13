@@ -20,7 +20,7 @@ from pathlib import Path
 
 from django.utils import autoreload
 
-from dj_dev import state
+from dj_dev import speedups, state
 
 DRAIN_SECONDS = 2.0  # how long a replaced child keeps finishing requests already under way
 
@@ -56,6 +56,8 @@ def tracking_handler(base):
                 super().handle_one_request()
             finally:
                 self.server.busy(self.request, False)
+                # After the response: URL patterns are normalized by the first request that reverses one.
+                speedups.save_url_memo()
 
     Handler.__name__ = base.__name__
     return Handler
@@ -267,6 +269,7 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
     import django
 
     django.setup()
+    speedups.install_url_memo(os.getcwd())
 
     from django.core.management import get_commands, load_command_class
 
