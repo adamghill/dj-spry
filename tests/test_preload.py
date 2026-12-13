@@ -90,6 +90,62 @@ def test_probe_all_settles_every_module_in_one_round(dirs):
     assert result["threaded"] == ["spins_1", "spins_2", "uses_spins"]
 
 
+def settings_that_start_a_thread(lib, proj, monkeypatch):
+    # like sentry_sdk.init() or logfire.configure() in settings.py
+    (proj / "threaded_settings.py").write_text(
+        "import threading, time\n"
+        "threading.Thread(target=time.sleep, args=(5,), daemon=True).start()\n"
+        "DEBUG = True\nSECRET_KEY = 'x'\n"
+    )
+    monkeypatch.setenv("DJANGO_SETTINGS_MODULE", "threaded_settings")
+    reads = "from django.conf import settings\nX = settings.DEBUG\n"
+    (lib / "clean_a.py").write_text("")
+    (lib / "reads_then_fails.py").write_text(reads + "raise RuntimeError\n")  # thread outlives it
+    (lib / "clean_b.py").write_text("")
+    (lib / "reads_settings.py").write_text(reads)
+    (lib / "swallows.py").write_text("try:\n    " + reads.replace("\n", "\n    ") + "\nexcept Exception:\n    pass\n")
+    (lib / "clean_c.py").write_text("")
+    # like ninja: registers a URL converter, then reads settings; registering again fails
+    (lib / "registry.py").write_text(
+        "names = set()\n\n\ndef add(n):\n    if n in names:\n"
+        "        raise ValueError('already registered')\n    names.add(n)\n"
+    )
+    (lib / "registers.py").write_text("import registry\n\nregistry.add('x')\n" + reads)
+    (lib / "uses_registers.py").write_text("import registers\n")
+    return [
+        "registry",
+        "clean_a",
+        "reads_then_fails",
+        "clean_b",
+        "reads_settings",
+        "swallows",
+        "registers",
+        "uses_registers",
+        "clean_c",
+    ]
+
+
+def test_settings_that_start_a_thread_cost_one_more_round_not_one_per_module(dirs, monkeypatch):
+    lib, proj, roots = dirs
+    names = settings_that_start_a_thread(lib, proj, monkeypatch)
+    rounds = []
+    real = preload.probe
+    monkeypatch.setattr(preload, "probe", lambda *a, **k: rounds.append(k) or real(*a, **k))
+    result = preload.probe_all(names, roots)
+    assert result["ok"] == ["registry", "clean_a", "clean_b", "clean_c"]
+    assert result["needs_settings"] == ["reads_then_fails", "reads_settings", "swallows", "registers", "uses_registers"]
+    assert result["threaded"] == [] and result["settings_threads"]
+    assert [r["block_settings"] for r in rounds] == [False, True]
+
+
+def test_learning_stops_between_rounds_when_a_reload_is_waiting(dirs, monkeypatch):
+    lib, proj, roots = dirs
+    names = settings_that_start_a_thread(lib, proj, monkeypatch)
+    result = preload.probe_all(names, roots, interrupted=lambda: True)
+    settled = {*result["ok"], *result["failed"], *result["threaded"], *result["needs_settings"]}
+    assert settled == {"registry", "clean_a", "reads_then_fails"}  # the rest wait for the next report
+
+
 def test_cache_is_dropped_when_the_environment_changes(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
 

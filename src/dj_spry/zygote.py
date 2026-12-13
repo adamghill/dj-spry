@@ -115,6 +115,7 @@ class Zygote:
         # again by the next one the supervisor starts (it does when one of those files changes).
         session = state.read_json(self.state_dir, state.SESSION) or {}
         self.blamed = dict(session.get("blamed", {}))
+        self.settings_threads = bool(session.get("settings_threads"))
         self.probe_all = bool(session.get("probe_all"))
         self.child = None
         self.draining = {}  # pid -> deadline: old children finishing their requests
@@ -131,7 +132,11 @@ class Zygote:
     # -- preloading ------------------------------------------------------------
 
     def save_session(self):
-        state.write_json(self.state_dir, state.SESSION, {"blamed": self.blamed, "probe_all": self.probe_all})
+        state.write_json(
+            self.state_dir,
+            state.SESSION,
+            {"blamed": self.blamed, "probe_all": self.probe_all, "settings_threads": self.settings_threads},
+        )
 
     def restart_without(self, name, why):
         """A cached module failed here: start a fresh zygote that probes everything.
@@ -156,16 +161,31 @@ class Zygote:
         """
         if not names and not trusted:
             return 0
-        result = preload.probe_all(names, self.roots)
+        result = preload.probe_all(
+            names, self.roots, block_settings=self.settings_threads, interrupted=self.command_waiting
+        )
+        if result["needs_settings"]:
+            self.settings_threads = True
+            # Until the settings change: they are pinned through ``blamed``, so a change
+            # starts a fresh zygote that tries these again.
+            cause = preload.settings_file()
+            if cause:
+                result["blamed"].update(dict.fromkeys(result["needs_settings"], cause))
+            else:
+                result["threaded"] += result["needs_settings"]
+            n = len(result["needs_settings"])
+            log(f"skip preloading {n} modules that read settings at import (your settings start a thread)")
         result["ok"] = [*trusted, *result["ok"]]
         self.blamed.update(result["blamed"])
         bad = set(self.cache.bad) | set(result["threaded"])
         bad |= {n for n in result["failed"] if n not in result["blamed"]}
         if result["threaded"]:
             log(f"skip preloading {', '.join(result['threaded'])} (would start a new thread)")
-        if result["blamed"]:
-            name, cause = next(iter(result["blamed"].items()))
+        failing = {n: c for n, c in result["blamed"].items() if n not in result["needs_settings"]}
+        if failing:
+            name, cause = next(iter(failing.items()))
             log(f"not preloading {name} for now: it fails in {os.path.relpath(cause, self.ns.project_dir)}")
+        if result["blamed"]:
             self.save_session()
         base = preload.thread_counts()
         for name in result["ok"]:
@@ -362,6 +382,10 @@ class Zygote:
                 conn.close()
 
     # -- main loop -------------------------------------------------------------
+
+    def command_waiting(self):
+        """A command (a reload) is waiting: learning should stop and let it through."""
+        return bool(select.select([self.ns.cmd_fd], [], [], 0)[0])
 
     def command(self, line):
         """Run one command; False when it is time to exit."""

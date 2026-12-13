@@ -168,6 +168,11 @@ and still holds the port. debugpy is never preloaded.
 ## Known limitations
 
 * Unix only (`os.fork`); elsewhere `python -m dj_spry` runs stock `runserver`.
+* If your settings start a thread (`sentry_sdk.init()`, `logfire.configure()`), library
+  modules that read settings when imported can't be preloaded: loading the settings in the
+  preloader would start that thread there. dj-spry finds them all in one pass (settings are
+  blocked while it tests the rest) and tries again when your settings change. Learning in
+  the background also stops for a reload: a save never waits for it.
 * A module that starts a thread at import, Python or native (counted from the OS on macOS
   and Linux), is not preloaded. One whose thread has finished by the end of the import is:
   that's safe to fork. On macOS dj-spry sets `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` for

@@ -31,6 +31,11 @@ never touches `~/.cache`.
 - **The zygote never runs an import that fails.** Candidates are imported in a throwaway fork
   first (`preload.probe`); only clean ones are imported in the zygote. Cached modules skip the
   probe, so a failure among them marks the module bad and restarts the zygote.
+- **Settings that start threads keep their readers out, in one learning pass**
+  (`preload.probe_all`): once a probe sees loading settings start a thread, later probes make
+  settings access raise (`settings_guard`), and modules that tried, or that import one that
+  was rolled back for it (`_Reimports`: its side effects stay), go to `needs_settings`,
+  blamed on the settings file. Learning stops between probe rounds when a command waits.
 - **Only library modules are candidates** (files under stdlib/site-packages). Project code is what
   changes between reloads.
 - **Every file the zygote has loaded is pinned.** A change to one restarts the zygote, whatever
@@ -109,5 +114,11 @@ never touches `~/.cache`.
 - Migrations key ignoring `django_migrations` rows -> `test_migration_check_is_skipped_only_while_nothing_changed`
   fails (the `migrate shop zero` step).
 - Child never asks for a reload on an unhandled file -> `test_a_watched_file_no_receiver_handles_restarts_the_server` fails.
+- Never blocking settings, no thread check after a failed import, or ignoring a waiting
+  reload -> the `probe_all` tests in `test_preload.py` fail; not counting re-imports of
+  rolled-back modules -> `test_settings_that_start_a_thread_cost_one_more_round_not_one_per_module`
+  fails (ninja's "Converter 'uuidstr' is already registered" made 40 modules bad for good).
+- Settings readers marked bad instead of blamed on settings ->
+  `test_settings_that_start_a_thread_keep_their_readers_out_until_they_change` fails.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

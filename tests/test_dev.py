@@ -523,6 +523,31 @@ def test_while_the_server_is_down_any_save_retries(server, project):
         time.sleep(0.05)
 
 
+def test_settings_that_start_a_thread_keep_their_readers_out_until_they_change(project):
+    # sentry_sdk.init() / logfire.configure() in settings: modules that read settings at import
+    # can't be preloaded, and finding them must not take a round each (it took 46 s).
+    settings = project / "example_project/settings.py"
+    with open(settings, "a") as f:
+        f.write(
+            "\nimport threading as _t, time as _time\n"
+            "_t.Thread(target=lambda: _time.sleep(10**6), daemon=True).start()  # THREAD\n"
+        )
+    with Server(project) as s:
+        deadline = time.monotonic() + 20
+        while "read settings at import" not in s.output():
+            assert time.monotonic() < deadline, s.output()
+            time.sleep(0.05)
+        assert "would start a new thread" not in s.output(), s.output()
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(s.port, "/", lambda st, b: b == "v2")
+        pinned = s.zygote()["pinned"]
+        assert str(settings.resolve()) in pinned  # a change to them tries again
+        assert not any(p.endswith(os.path.join("ninja", "conf.py")) for p in pinned)  # reads settings
+        # Without the thread, a fresh zygote preloads them.
+        edit(settings, "_t.Thread(target=lambda: _time.sleep(10**6), daemon=True).start()  # THREAD", "")
+        wait_learned(s)
+
+
 def test_sigterm_stops_every_process(project):
     s = Server(project).start()
     try:

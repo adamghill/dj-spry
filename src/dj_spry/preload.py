@@ -212,6 +212,48 @@ def settings_blame(roots):
     return None
 
 
+class _Reimports:
+    """A meta path finder that only records: every name looked up, and those in ``rolled_back``."""
+
+    def __init__(self, rolled_back, seen):
+        self.rolled_back, self.seen, self.looked_up = rolled_back, seen, []
+
+    def find_spec(self, name, path=None, target=None):
+        self.looked_up.append(name)
+        if name in self.rolled_back:
+            self.seen.append(name)
+
+
+def settings_guard(block):
+    """Count attempts to load Django settings in this (throwaway) process; with ``block``,
+    make them fail. Returns the list that grows by one per attempt."""
+    touched = []
+    try:
+        from django.conf import LazySettings
+    except ImportError:
+        return touched
+    setup = LazySettings._setup
+
+    def guarded(self, name=None):
+        touched.append(name)
+        if block:
+            raise SettingsBlocked("dj-spry: settings blocked while probing")
+        return setup(self, name)
+
+    LazySettings._setup = guarded
+    return touched
+
+
+def settings_file():
+    """The settings module's file, as a real path, or None."""
+    name = os.environ.get("DJANGO_SETTINGS_MODULE")
+    try:
+        spec = importlib.util.find_spec(name) if name else None
+    except BaseException:  # noqa: BLE001
+        return None
+    return os.path.realpath(spec.origin) if spec and spec.origin else None
+
+
 def excluded(name, prefixes):
     return any(name == p or name.startswith(p + ".") for p in prefixes)
 
@@ -228,35 +270,55 @@ def candidates(report_modules, roots, already, exclude):
     return out
 
 
-def probe_all(names, roots, timeout=60.0):
+def probe_all(names, roots, timeout=60.0, block_settings=False, interrupted=lambda: False):
     """``probe`` every name in one go, however many start threads.
 
     A probe stops at the first module that starts a thread (the process is no longer a
     faithful copy of the zygote), so the rest go to a fresh probe that first imports the
     modules already found clean, as the zygote will have. Each round settles at least one
     name, so learning ends in one step instead of one more bad module per reload.
+
+    Settings that start threads (``sentry_sdk.init()``, ``logfire.configure()``) would make
+    every module that reads settings at import its own round: once a round finds that,
+    the next ones block settings (see ``probe``), and ``settings_threads`` says so.
+    ``interrupted()`` is checked between rounds: a reload waiting beats learning, and the
+    names left unsettled are tried again next time.
     """
-    total = {"ok": [], "failed": [], "threaded": [], "blamed": {}}
+    total = {"ok": [], "failed": [], "threaded": [], "blamed": {}, "needs_settings": []}
+    total["settings_threads"] = block_settings
     left = list(names)
     while left:
-        result = probe(left, roots, timeout, ready=total["ok"])
-        for key in ("ok", "failed", "threaded"):
-            total[key] += result[key]
+        result = probe(left, roots, timeout, ready=total["ok"], block_settings=total["settings_threads"])
+        for key in ("ok", "failed", "threaded", "needs_settings"):
+            total[key] += result.get(key, [])
         total["blamed"].update(result["blamed"])
-        if not result["threaded"]:
+        total["settings_threads"] = total["settings_threads"] or result.get("settings_threads", False)
+        if not result["threaded"] and not result.get("settings_threads_found"):
             break
-        done = {*result["ok"], *result["failed"], *result["threaded"]}
+        done = {*result["ok"], *result["failed"], *result["threaded"], *result.get("needs_settings", [])}
         left = [n for n in left if n not in done]
+        if interrupted():
+            break
     return total
 
 
-def probe(names, roots, timeout=60.0, ready=()):
+class SettingsBlocked(Exception):
+    """Raised by settings access while probing, when the project's settings start threads."""
+
+
+def probe(names, roots, timeout=60.0, ready=(), block_settings=False):
     """Import ``names`` in a forked copy of this process; report which were clean.
 
     Returns ``{"ok": [...], "failed": [...], "threaded": [...], "blamed": {name: file}}``;
     ``blamed`` names the project file behind a failure (see ``blame``). Probing stops at
     the first module that starts a thread: everything imported after it is untested.
     ``ready`` are modules already found clean, imported first without being judged.
+
+    A module whose import started a thread by loading the project's settings goes to
+    ``needs_settings``, and ``settings_threads`` is set: the settings start threads, so no
+    module that reads them at import can be preloaded until they change. With
+    ``block_settings``, loading them raises ``SettingsBlocked`` instead (it may be caught;
+    any attempt counts), and probing carries on in the same process.
     """
     empty = {"ok": [], "failed": [], "threaded": [], "blamed": {}}
     if not names:
@@ -274,23 +336,53 @@ def probe(names, roots, timeout=60.0, ready=()):
         try:
             for name in ready:
                 importlib.import_module(name)
+            touched = settings_guard(block_settings)
+            # Modules taken out because they read settings left their side effects behind
+            # (ninja registers a URL converter first), so importing one again can fail for
+            # a reason of its own. A module that imports one of them needs settings too.
+            rolled_back, reimported = set(), []
+            finder = _Reimports(rolled_back, reimported)
+            sys.meta_path.insert(0, finder)
+            result["needs_settings"] = []
             base = thread_counts()
             for name in names:
                 before = set(sys.modules)
+                touches, reimports, looked = len(touched), len(reimported), len(finder.looked_up)
                 try:
                     importlib.import_module(name)
+                    if block_settings and len(touched) > touches:
+                        raise SettingsBlocked  # caught inside: it would load them in the zygote
                 except BaseException as e:  # noqa: BLE001 - any failure means "do not preload"
-                    result["failed"].append(name)
-                    if cause := blame(e, roots):
-                        result["blamed"][name] = cause
+                    if block_settings and (len(touched) > touches or len(reimported) > reimports):
+                        result["needs_settings"].append(name)
+                        for leftover in set(sys.modules) - before:
+                            del sys.modules[leftover]
+                        # Python already dropped the modules whose import failed.
+                        rolled_back.update(n for n in finder.looked_up[looked:] if n not in before)
+                        continue
                     # The zygote won't run this import, so it won't have the submodules
                     # it left behind either: without this, importing one of them here
                     # would look clean and fail there.
                     for leftover in set(sys.modules) - before:
                         del sys.modules[leftover]
+                    if more_threads(base) and len(touched) > touches:
+                        # It loaded the settings, which started a thread, then failed: as for
+                        # a clean import that did, and this process can't judge the rest.
+                        result["needs_settings"].append(name)
+                        result["settings_threads"] = result["settings_threads_found"] = True
+                        break
+                    result["failed"].append(name)
+                    if cause := blame(e, roots):
+                        result["blamed"][name] = cause
+                    if more_threads(base):  # its thread outlived the failure: same
+                        break
                     continue
                 if more_threads(base):
-                    result["threaded"].append(name)
+                    if len(touched) > touches:  # its thread came from loading the settings
+                        result["needs_settings"].append(name)
+                        result["settings_threads"] = result["settings_threads_found"] = True
+                    else:
+                        result["threaded"].append(name)
                     break
                 result["ok"].append(name)
             unblamed = [n for n in result["failed"] if n not in result["blamed"]]
