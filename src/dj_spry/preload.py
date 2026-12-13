@@ -125,9 +125,21 @@ def thread_counts():
     return threading.active_count(), os_thread_count()
 
 
-def more_threads(base):
-    """Whether a thread was started since ``thread_counts()`` returned ``base`` and is still alive."""
-    return any(now > then for now, then in zip(thread_counts(), base, strict=True))
+def more_threads(base, settle=0.1):
+    """Whether a thread was started since ``thread_counts()`` returned ``base`` and is still alive.
+
+    A Python thread that was just joined can stay in the OS count for a moment while it exits,
+    so an OS-only excess gets ``settle`` seconds to go away; one that is really running won't.
+    """
+    py, native = base
+    if threading.active_count() > py:
+        return True
+    deadline = time.monotonic() + settle
+    while os_thread_count() > native:
+        if time.monotonic() >= deadline:
+            return True
+        time.sleep(0.005)
+    return False
 
 
 def under(path, roots):

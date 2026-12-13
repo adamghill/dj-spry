@@ -113,3 +113,14 @@ def test_a_fork_has_one_os_thread():
     os.close(w)
     os.waitpid(pid, 0)
     assert os.read(r, 16) == b"1"
+
+
+def test_a_thread_pool_that_finished_is_not_counted_as_a_thread():
+    # A just-joined thread can linger in the OS count; it must not keep a module out.
+    from concurrent.futures import ThreadPoolExecutor
+
+    for _ in range(50):
+        base = preload.thread_counts()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(lambda: 1).result()
+        assert not preload.more_threads(base)
