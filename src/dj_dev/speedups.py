@@ -1,14 +1,19 @@
 """Work a server child can skip or reuse, kept in the per-project cache between reloads and runs.
 
-Each keeps stock's results exactly; it only avoids recomputing them.
+Both keep stock's results exactly; they only avoid recomputing them.
 
 * ``UrlMemo``: Django's URL resolver turns every URL regex into reverse-lookup templates
   (``django.utils.regex_helper.normalize``) the first time anything reverses a URL, after
   every reload. The result depends only on the pattern text, and admin repeats the same
   patterns for each model. Results are memoized, and saved for the next server process.
+* ``MigrationCheckCache``: runserver's unapplied-migrations check imports every migration
+  file. Its result depends only on the migration files, the applied-migrations table and a
+  few settings; when none of those changed since a check that found nothing to report, the
+  check is skipped. A check that reports something is never skipped.
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import sys
@@ -96,3 +101,87 @@ def install_url_memo(project_dir):
 def save_url_memo():
     if url_memo is not None:
         url_memo.save()
+
+
+def migration_key():
+    """What the unapplied-migrations check depends on, hashed; None if it can't be read."""
+    import django
+    from django.apps import apps
+    from django.conf import settings
+    from django.db import DEFAULT_DB_ALIAS, connections
+    from django.db.migrations.loader import MigrationLoader
+    from django.db.migrations.recorder import MigrationRecorder
+
+    h = hashlib.sha1()
+    db = settings.DATABASES.get(DEFAULT_DB_ALIAS, {})
+    parts = [
+        django.__version__,
+        [str(db.get(k)) for k in ("ENGINE", "NAME", "HOST", "PORT")],
+        list(settings.INSTALLED_APPS),
+        str(getattr(settings, "AUTH_USER_MODEL", "")),
+        sorted((str(k), str(v)) for k, v in (getattr(settings, "MIGRATION_MODULES", None) or {}).items()),
+    ]
+    h.update(json.dumps(parts).encode())
+    for app in apps.get_app_configs():
+        module, _ = MigrationLoader.migrations_module(app.label)
+        if module is None:
+            continue
+        try:
+            spec = importlib.util.find_spec(module)
+        except (ImportError, ValueError):
+            spec = None
+        for d in (spec and spec.submodule_search_locations) or []:
+            try:
+                entries = sorted(os.scandir(d), key=lambda e: e.name)
+            except OSError:
+                continue
+            for e in entries:
+                if e.name.endswith(".py"):
+                    st = e.stat()
+                    h.update(f"{e.path}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
+        h.update(f"{app.label}:{module}:{bool(spec)}\n".encode())
+    connection = connections[DEFAULT_DB_ALIAS]
+    table = connection.ops.quote_name(MigrationRecorder.Migration._meta.db_table)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT app, name FROM {table} ORDER BY id")
+            for app, name in cursor.fetchall():
+                h.update(f"{app}.{name}\n".encode())
+    except Exception:  # noqa: BLE001 - no table yet, no database: let the stock check decide
+        return None
+    return h.hexdigest()
+
+
+class MigrationCheckCache:
+    """Wraps a runserver command's ``check_migrations``; ``self.skipped`` says what happened."""
+
+    def __init__(self, project_dir):
+        self.path = cache_path(project_dir, "-migrations.json")
+        self.skipped = None
+
+    def install(self, cmd):
+        stock = cmd.check_migrations
+
+        def check_migrations():
+            key = migration_key()
+            if key is not None and (_read_json(self.path) or {}).get("clean") == key:
+                self.skipped = True
+                return
+            self.skipped = False
+            wrote = []
+            stdout = cmd.stdout
+            original_write = stdout.write
+
+            def write(*args, **kwargs):
+                wrote.append(True)
+                return original_write(*args, **kwargs)
+
+            stdout.write = write
+            try:
+                stock()
+            finally:
+                stdout.write = original_write
+            if key is not None and not wrote:
+                _write_json(self.path, {"clean": key})
+
+        cmd.check_migrations = check_migrations

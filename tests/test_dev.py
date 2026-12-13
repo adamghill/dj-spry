@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -313,6 +314,31 @@ def test_url_lookups_are_memoized_across_reloads(server, project):
 
     status2, body2 = get(server.port, "/admin/login/")  # URLs reversed from the memo
     assert (status2, page(body2)) == (status, page(body))
+
+
+def manage(project, *args):
+    env = dict(os.environ, DJANGO_SETTINGS_MODULE="example_project.settings")
+    subprocess.run([sys.executable, "manage.py", *args, "-v0"], cwd=project, env=env, check=True)
+
+
+def test_migration_check_is_skipped_only_while_nothing_changed(project):
+    manage(project, "migrate")
+    notice = "unapplied migration(s)"
+    with Server(project) as s:
+        assert notice not in s.output()
+        assert reload_view(s, project, 2)["migration_check_skipped"] is True  # first child checked
+        manage(project, "makemigrations", "shop")  # a new migration file, imported by nothing
+        assert reload_view(s, project, 3)["migration_check_skipped"] is False
+        assert s.output().count(notice) == 1
+        assert reload_view(s, project, 4)["migration_check_skipped"] is False  # reports aren't cached
+        assert s.output().count(notice) == 2
+        manage(project, "migrate")  # as from another terminal: only the database changes
+        assert reload_view(s, project, 5)["migration_check_skipped"] is False
+        assert reload_view(s, project, 6)["migration_check_skipped"] is True
+        assert s.output().count(notice) == 2
+        manage(project, "migrate", "shop", "zero")  # only the database changes, files don't
+        assert reload_view(s, project, 7)["migration_check_skipped"] is False
+        assert s.output().count(notice) == 3
 
 
 def test_sigterm_stops_every_process(project):

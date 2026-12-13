@@ -77,6 +77,10 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
   `{% url %}` after a reload makes Django turn every URL regex into reverse-lookup templates;
   with many ModelAdmins that is thousands of patterns. The results depend only on the pattern
   text, so the child memoizes them and saves the ones it used to the cache for the next child.
+* **The unapplied-migrations check is skipped while nothing it depends on changed:** the
+  migration files (names, sizes, mtimes), the rows in `django_migrations`, and the default
+  database, `INSTALLED_APPS`, `AUTH_USER_MODEL` and `MIGRATION_MODULES` settings. Skipped only
+  after a check that found nothing to report, so the warning shows exactly when stock shows it.
 
 ## Apps that override `runserver`
 

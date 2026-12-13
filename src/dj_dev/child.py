@@ -212,7 +212,7 @@ def listen(changes_fd):
     threading.Thread(target=run, name="dj-dev-changes", daemon=True).start()
 
 
-def report(state_dir, started, inherited):
+def report(state_dir, started, inherited, migration_check_skipped=None):
     # Modules inherited from the zygote are left out: their files are already pinned,
     # and the zygote has them. That is most of them, and realpath() isn't free.
     modules = []
@@ -229,6 +229,7 @@ def report(state_dir, started, inherited):
             "modules": modules,
             "watch": reloader.watched() if reloader else {"globs": [], "files": []},
             "ready_ms": (time.time() - started) * 1000,
+            "migration_check_skipped": migration_check_skipped,
         },
     )
 
@@ -276,6 +277,8 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
     app = get_commands()["runserver"]
     cmd = app if not isinstance(app, str) else load_command_class(app, "runserver")
     unsupported(cmd)
+    migrations = speedups.MigrationCheckCache(os.getcwd())
+    migrations.install(cmd)
     cmd.server_cls = inherited_server_cls(cmd.server_cls, sock_fd, state_dir)
     stock_on_bind = cmd.on_bind
 
@@ -286,7 +289,7 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
             # Stock sends this from its reloader once apps are ready and the URLconf is loaded.
             reloader = Reloader(request_fd)
             autoreload.autoreload_started.send(sender=reloader)
-        report(state_dir, started, inherited)
+        report(state_dir, started, inherited, migration_check_skipped=migrations.skipped)
         took = (time.time() - started) * 1000
         print(f"dj-dev: serving (pid {os.getpid()}), ready {took:.0f} ms after the change", flush=True)
 

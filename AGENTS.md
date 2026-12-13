@@ -51,7 +51,8 @@ They set `XDG_CACHE_HOME` so the preload cache doesn't touch `~/.cache`.
 - **A runserver whose server isn't a socketserver is refused** (`child.unsupported`): the child
   exits with `state.EXIT_UNSUPPORTED`, and the zygote and supervisor pass it on and stop.
 - **Speedups reuse results, never change them** (`speedups.py`): the URL memo stores what
-  `regex_helper.normalize` returned and hands out copies.
+  `regex_helper.normalize` returned and hands out copies; the migrations check is skipped only
+  when its inputs are unchanged since a check that printed nothing.
 - The supervisor may use threads (watchfiles does). Communication is one-line commands on a pipe
   plus atomically written JSON files in the state dir (`state.py`).
 
@@ -78,6 +79,8 @@ They set `XDG_CACHE_HOME` so the preload cache doesn't touch `~/.cache`.
 - debugpy preloaded -> `debugpy.listen` crashes the child after a reload (checked by hand: no
   debugpy in the test dependencies).
 - URL memo handing out its stored lists -> `test_url_memo_hands_out_fresh_objects` fails.
+- Migrations key ignoring `django_migrations` rows -> `test_migration_check_is_skipped_only_while_nothing_changed`
+  fails (the `migrate shop zero` step).
 - Child never asks for a reload on an unhandled file -> `test_a_watched_file_no_receiver_handles_restarts_the_server` fails.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.
