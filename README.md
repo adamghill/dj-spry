@@ -49,6 +49,8 @@ supervisor (watches files,  --"fork" / "learn" / "changed" / "exit"-->  zygote
                                                                      command with --noreload
 ```
 
+The zygote is shown as "preloader" in the log.
+
 * **The child runs stock `runserver`** (staticfiles' override included) with one change: its
   server class adopts the inherited socket instead of binding. System checks, the migrations
   warning, the banner, `RUN_MAIN=true`, `sys.argv` (`manage.py runserver ...`) and static

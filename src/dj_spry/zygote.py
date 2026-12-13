@@ -142,7 +142,7 @@ class Zygote:
         """
         if why == "started a thread" or self.probe_all:
             self.cache.save(self.cache.modules, [*self.cache.bad, name])
-        log(f"preloading {name} {why}; restarting the zygote")
+        log(f"preloading {name} {why}; restarting the preloader")
         self.probe_all = True
         self.save_session()
         sys.exit(RESTART_ME)
@@ -385,7 +385,7 @@ class Zygote:
             sys.path.insert(0, self.ns.pythonpath)
         self.initial_preload()
         self.publish()
-        log(f"zygote ready (pid {os.getpid()}): {len(sys.modules)} modules preloaded in {self.preload_ms:.0f} ms")
+        log(f"preloader ready (pid {os.getpid()}): {len(sys.modules)} modules preloaded in {self.preload_ms:.0f} ms")
         fd, buf = self.ns.cmd_fd, b""
         try:
             while True:

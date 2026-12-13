@@ -269,7 +269,7 @@ class Supervisor:
             return
         if self.packages_changed_at is not None and now - self.packages_changed_at >= PACKAGES_SETTLE_SECONDS:
             self.packages_changed_at = None
-            log("installed packages changed, reloading (starting a new zygote)")
+            log("installed packages changed, reloading (starting a new preloader)")
             self.restart_zygote(ts, fresh=True)
 
     # -- talking to the zygote -------------------------------------------------
@@ -343,13 +343,13 @@ class Supervisor:
         code = self.zygote.poll()
         if code is not None:
             if code == 3:
-                log("restarting the zygote")
+                log("restarting the preloader")
             elif code == state.EXIT_UNSUPPORTED:
                 raise SystemExit(1)  # the child said why
             elif state.read_json(self.state_dir, state.ZYGOTE) is None:
                 raise SystemExit(code)  # it never got going
             else:
-                log(f"zygote exited unexpectedly (code {code}); restarting it")
+                log(f"preloader exited unexpectedly (code {code}); restarting it")
             self.zygote = None
             os.close(self.cmd_w)
             self.restart_zygote(time.time())
@@ -382,7 +382,7 @@ class Supervisor:
         shown = os.path.relpath(path, self.project_dir)
         if action == "zygote":
             why = "it is preloaded" if path in z.get("pinned", []) else "settings may read it"
-            log(f"{shown} changed, reloading ({why}: starting a new zygote)")
+            log(f"{shown} changed, reloading ({why}: starting a new preloader)")
             self.restart_zygote(ts, fresh=True)
         elif action == "child":
             log(f"{shown} changed, reloading")
