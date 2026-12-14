@@ -14,6 +14,7 @@ CHILD_REPORT = "child.json"  # written by the child once it is serving
 SESSION = "session.json"  # written by the zygote: what a zygote restarted with exit code 3 must know
 CHILD_ERROR = "child-error.json"  # written by a child that exits with an error: what it printed
 WARM = "warm.json"  # written by the zygote while a warm server is ready: its pid and setup time
+WARM_THREADS_TOLD = "warm-threads-told"  # created once the threads a warm server's ready() started were logged
 SERVER_NAMES = "server-names.json"  # written by the child: socket.getfqdn() results, slow on some hosts
 
 # Exit code of a server child, then the zygote, then the supervisor: the project's runserver

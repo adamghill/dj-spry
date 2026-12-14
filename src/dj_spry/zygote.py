@@ -43,6 +43,7 @@ import signal
 import socket
 import sys
 import tempfile
+import threading
 import time
 import traceback
 
@@ -126,6 +127,7 @@ class Warm:
         self.ready_ms = None
         self.ok = False
         self.error = None
+        self.threads = []  # who started the threads its ready() methods left running
         self.touched = set()  # files the supervisor saw change since the fork; "*": too many to list
 
     def read_ready(self):
@@ -148,6 +150,7 @@ class Warm:
         self.ok = bool(report.get("ok"))
         self.ready_ms = report.get("ms")
         self.error = report.get("error")
+        self.threads = report.get("threads", [])
         return True
 
     def stale(self):
@@ -490,6 +493,7 @@ class Zygote:
 
         sys.addaudithook(hook)
         error = None
+        before = set(threading.enumerate())
         try:
             prepared, ok = child.prepare(), True
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a cold server will hit it again and show it
@@ -515,7 +519,15 @@ class Zygote:
         # a change only if they appear.
         missing = sorted(f for f in project if not os.path.exists(f))
         setup_ms = (time.perf_counter() - t) * 1000
-        report = {"ok": ok, "files": sorted(project - set(missing)), "missing": missing, "ms": setup_ms, "error": error}
+        threads = sorted({thread_owner(t) for t in threading.enumerate() if t not in before})
+        report = {
+            "ok": ok,
+            "files": sorted(project - set(missing)),
+            "missing": missing,
+            "ms": setup_ms,
+            "error": error,
+            "threads": threads,
+        }
         with os.fdopen(ready_w, "wb") as f:
             f.write(json.dumps(report).encode())
         line = b""
@@ -590,6 +602,19 @@ class Zygote:
             why = f"{shown}{more} changed since it was set up"
         log(f"not using the server set up ahead: {why}")
         return why
+
+    def tell_warm_threads(self, owners):
+        """Once a session: threads ready() starts run in two processes while a server waits set up
+        ahead. Harmless for most (error reporting, tracing exporters); not for a job scheduler."""
+        told = os.path.join(self.state_dir, state.WARM_THREADS_TOLD)
+        if not owners or os.path.exists(told):
+            return
+        open(told, "w").close()
+        log(
+            f"threads started in ready() ({', '.join(owners)}) also run in the next server, set up ahead "
+            "while this one serves. If running twice matters (a job scheduler, a queue worker), "
+            "set DJ_SPRY_WARM=0."
+        )
 
     def discard_warm(self):
         w, self.warm = self.warm, None
@@ -690,6 +715,7 @@ class Zygote:
                 if w is not None and w.ready_r in ready and w.read_ready():
                     self.warm_failed = None if w.ok else (w.error or "it exited")
                     if w.ok:
+                        self.tell_warm_threads(w.threads)
                         state.write_json(
                             self.state_dir, state.WARM, {"pid": w.pid, "setup_ms": w.ready_ms, "files": w.files}
                         )
@@ -715,6 +741,13 @@ class Zygote:
         finally:
             self.close_pending()
             self.stop_all()
+
+
+def thread_owner(thread):
+    """The top-level package that started ``thread``: its target's module, else its class's."""
+    target = getattr(thread, "_target", None)
+    module = getattr(target, "__module__", None) or type(thread).__module__ or thread.name
+    return module.split(".")[0]
 
 
 def forget_warm(state_dir):

@@ -794,6 +794,31 @@ def test_a_warm_server_holds_back_its_setup_output_until_it_serves(tmp_path):
         assert out.rindex("shop/views.py changed") < last < out.rindex("setup done ahead")
 
 
+def test_threads_ready_starts_in_a_warm_server_are_mentioned_once(tmp_path):
+    # A scheduler started once (RUN_MAIN) in ready() runs in the serving and the warm server at once.
+    project = copy_example(tmp_path / "proj")
+    (project / "shop/jobs.py").write_text("import time\n\n\ndef run():\n    while True:\n        time.sleep(1)\n")
+    apps = project / "shop/apps.py"
+    apps.write_text(
+        apps.read_text().replace(
+            "    def ready(self):\n",
+            "    def ready(self):\n"
+            "        import os, threading\n\n"
+            "        from shop import jobs\n\n"
+            '        if os.environ.get("RUN_MAIN") == "true":\n'
+            "            threading.Thread(target=jobs.run, daemon=True).start()\n",
+        )
+    )
+    with Server(project) as server:
+        wait_learned(server)
+        wait_warm(server)
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(server.port, "/", lambda s, b: b == "v2")
+        wait_warm(server)
+        out = server.output()
+        assert out.count("threads started in ready() (shop) also run in the next server") == 1, out
+
+
 def test_files_the_warm_server_did_not_find_only_count_once_they_appear(tmp_path):
     project = copy_example(tmp_path / "proj")
     # Package metadata lookups probe files that don't exist; so may ready(), for an optional config.
