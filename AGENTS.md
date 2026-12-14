@@ -86,6 +86,8 @@ never touches `~/.cache`.
   server is down. Files are hashed when the server that loaded them reports (dotenv and `--watch`
   files when the zygote starts), and only if they weren't modified after it was forked or
   started: it may hold the older content.
+  Only files that could reload something are hashed (`plan` decides first): a database, log
+  or upload written on every request is never read.
 - **A change to installed packages starts a fresh zygote** (`Supervisor.check_packages`), after
   site-packages' mtime has been stable for `PACKAGES_SETTLE_SECONDS`, so no zygote starts
   mid-install.
@@ -157,5 +159,6 @@ never touches `~/.cache`.
   `test_code_outside_the_project_reloads_like_stock` fails.
 - `Warm.stale` ignoring `touched` -> `test_a_change_event_makes_a_warm_server_stale_whatever_the_timestamps_say`
   fails; on an HFS+ disk image, 1 of 8 edits was served stale before this, 0 of 20 after.
+- Hashing every changed path -> `test_only_files_that_could_reload_something_are_read` fails.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

@@ -531,19 +531,22 @@ class Supervisor:
         paths = set(paths) - self.hashes.untouched(paths)  # events for files nobody changed
         if not paths:
             return
-        changed = self.hashes.changed(paths)
+        # Only files that could reload something are hashed: a SQLite database, a log or an
+        # upload written on every request is never read. The rest count as changed.
+        relevant = {p for p in paths if decide([p])[0] is not None}
+        changed = self.hashes.changed(relevant)
+        touched = (changed if ready else relevant) | (paths - relevant)
+        inside = sorted(p for p in touched if p.startswith(self.project_dir + os.sep))
+        if inside:  # before any fork: the warm server may have read one (see Warm.stale)
+            self.send(f"touched {json.dumps(inside if len(inside) <= TOUCHED_MAX else ['*'])}")
         if ready and not changed:
             # Saved with nothing changed. While the server is down, any save retries, as in stock.
-            action, path = decide(paths)
+            action, path = decide(relevant)
             if action is not None:
                 shown = os.path.relpath(path if isinstance(path, str) else path[0], self.project_dir)
                 log(f"{shown} saved unchanged; not reloading")
             return
-        if ready:
-            paths = changed
-        inside = sorted(p for p in paths if p.startswith(self.project_dir + os.sep))
-        if inside:  # before any fork: the warm server may have read one (see Warm.stale)
-            self.send(f"touched {json.dumps(inside if len(inside) <= TOUCHED_MAX else ['*'])}")
+        paths = changed if ready else relevant
         for p in paths:
             if p.endswith(".py"):
                 drop_bytecode(p)

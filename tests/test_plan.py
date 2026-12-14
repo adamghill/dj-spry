@@ -252,3 +252,30 @@ def test_editable_roots_come_from_direct_url_json_outside_the_project(tmp_path):
     dist("broken", "{not json")
     dist("plain", None)
     assert editable_roots(os.path.realpath(proj), path=[str(site)]) == [os.path.realpath(tmp_path / "lib")]
+
+
+def test_only_files_that_could_reload_something_are_read(tmp_path, monkeypatch):
+    # A SQLite database, a log or an upload in the project is written on every request: hashing
+    # one is a full read (125 ms a write for 300 MB), and it can't reload anything.
+    from dj_spry import state, supervisor
+
+    project, state_dir = tmp_path / "proj", tmp_path / "state"
+    project.mkdir()
+    state_dir.mkdir()
+    views, db = (project / "views.py"), (project / "db.sqlite3")
+    views.write_text("a\n")
+    db.write_bytes(b"x" * 1000)
+    views, db = os.path.realpath(views), os.path.realpath(db)
+    state.write_json(str(state_dir), state.CHILD_PID, {"pid": 1, "started": 0})
+    state.write_json(str(state_dir), state.CHILD_REPORT, {"pid": 1, "modules": [["views", views]], "watch": {}})
+    read = []
+    monkeypatch.setattr(supervisor, "digest", lambda p: read.append(p))
+    sup = supervisor.Supervisor(os.path.realpath(project), str(state_dir), [], sock=None)
+    sent = []
+    sup.send = sent.append
+    sup.on_changes({db}, 0)
+    assert read == []
+    assert sent == [f'touched ["{db}"]']  # the warm server may have read it
+    sup.on_changes({db, views}, 0)
+    assert read == [views]
+    assert sent[-1].startswith("fork ")
