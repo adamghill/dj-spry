@@ -94,6 +94,21 @@ INSTALLED_APPS = ["config.apps.ObservabilityConfig", ...]
 SENTRY_DSN = env("SENTRY_DSN", default="")
 ```
 
+## Background work started in `ready()`
+
+The next server is set up ahead while the current one serves (see "Features"), so code in
+`AppConfig.ready()` runs in both at once, `RUN_MAIN` set in each. For most threads that is
+harmless: error reporters and tracing exporters just have a second idle sender. A job
+scheduler or queue worker started there would run its jobs twice. dj-spry can't tell these
+apart, so the first time it sees threads started in `ready()` it says which packages started
+them:
+
+```
+dj-spry: threads started in ready() (apscheduler) also run in the next server, set up ahead while this one serves. If running twice matters (a job scheduler, a queue worker), set DJ_SPRY_WARM=0.
+```
+
+Set `DJ_SPRY_WARM=0` to turn setting servers up ahead off; reloads then take the setup time again.
+
 ## Debugging
 
 Use `manage.py runserver` for `breakpoint()` and for IDEs that launch the server under their debugger (PyCharm, VS Code). Those debuggers load themselves into every process, the preloader included, and start threads there; the preloader must not have threads when it forks. (Untested; expect it to break.)
@@ -146,12 +161,17 @@ The debugger has to reconnect after each reload, as with stock.
 * `SERVER_NAME` (`socket.getfqdn()` of the address, a reverse DNS lookup taking 10+ ms on
   macOS) is looked up once per run instead of once per reload.
 * A custom `runserver` with a different `default_port` or `default_addr` isn't honored when no
-  address is given: the socket is bound with stock's defaults.
+  address is given: the socket is bound with stock's defaults. Pass the address to `dev`.
 * An edit to a zygote-loaded file costs about as much as a stock restart.
 * The setup-ahead server runs `ready()` before the change it serves, and is thrown away when a
   file it read changes (a model, `admin.py`): its `ready()` work (e.g. starting Sentry) then
   ran for nothing. What it prints during setup is held back and printed when it starts serving.
   Projects whose models or `admin.py` import their views gain nothing from it on view edits.
+* In Docker, a bind-mounted project may not deliver file events to the container; set
+  `WATCHFILES_FORCE_POLLING=1` to poll instead.
+* On Linux, watching registers every folder in the project with the OS, ignored ones such as
+  `node_modules` included, and a large tree may reach the inotify watch limit
+  (`fs.inotify.max_user_watches`). Untested.
 * Tested on macOS with Python 3.14 and Django 6.1 only. Not yet on Linux or other versions.
 
 ## Development
