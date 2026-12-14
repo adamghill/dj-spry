@@ -34,6 +34,19 @@ python manage.py dev  # takes the same arguments as runserver
 | `--exclude MODULE` | never preload this module or its submodules |
 | `--no-preload` | fork from a bare interpreter without preloading any modules |
 
+## Features
+
+* **No connection refused during reloads:** the supervisor binds the socket once and every fork inherits it.
+* **No dropped requests during reloads:** old forks finish in-progress requests while new ones start.
+* **No reload for a save that changes nothing:** `dj-spry` keeps a hash of each file's contents in memory and skips saves with no changes.
+* **Installing packages works as expected:** any install, upgrade or uninstall starts a fresh preloader once site-packages has stopped changing.
+* **No stale bytecode:** prevent two same-size edits within a second from running old .pyc files.
+* **Cached reversed URLs:** Django turns every URL regex into reverse-lookup templates; with many `ModelAdmin`s that is thousands of patterns. `dj-spry` memoizes them for use by the next fork.
+* **Unapplied-migrations check is skipped when possible:** it is skipped when nothing it depends on changed since a check that found nothing: migration files (names, sizes, mtimes), the rows in `django_migrations`, and the default database, `INSTALLED_APPS`, `AUTH_USER_MODEL` and `MIGRATION_MODULES` settings.
+* **Environment files:** `.env` and `.env.*` files in the project start a new preloader (settings may read them) when they change.
+* **Integrates with other libraries:** packages that override the `runserver` command like `django.contrib.staticfiles`, `whitenoise.runserver_nostatic`, `django-livereload-server`, etc. all work as expected. Note: the `daphne` `runserver` is not supported.
+* **Warmed setup:** the next fork runs `django.setup()` as soon as possible -- depending on what files get updated, it either gets used or ignored. Set `DJ_SPRY_WARM=0` to disable this feature.
+
 ## Measured
 
 Example project (`example/`: admin, DRF, django-ninja), Django 6.1, Python 3.14, macOS.
@@ -47,28 +60,16 @@ Example project (`example/`: admin, DRF, django-ninja), Django 6.1, Python 3.14,
 
 The saving per reload is the import time of Django and your libraries, so it grows with the project's dependencies.
 
-## Features
 
-* **No connection refused during reloads:** the supervisor binds the socket once and every fork inherits it.
-* **No dropped requests during reloads:** old forks finish in-progress requests while new ones start.
-* **No reload for a save that changes nothing:** dj-spry keeps a hash of each file's contents in memory and skips saves that leave them the same.
-* **Installing packages works as expected:** any install, upgrade or uninstall starts a fresh preloader once site-packages has stopped changing.
-* **No stale bytecode:** prevent two same-size edits within a second from running old .pyc files.
-* **Cached reversed URLs:** Django turns every URL regex into reverse-lookup templates; with many `ModelAdmin`s that is thousands of patterns. `dj-spry` memoizes them for use by the next fork.
-* **Unapplied-migrations check is skipped when possible:** it is skipped when nothing it depends on changed since a check that found nothing: migration files (names, sizes, mtimes), the rows in `django_migrations`, and the default database, `INSTALLED_APPS`, `AUTH_USER_MODEL` and `MIGRATION_MODULES` settings.
-* **Environment files:** `.env` and `.env.*` files in the project start a new preloader (settings may read them) when they change.
-* **Works with other libraries:** packages that override the `runserver` command and keep Django's server work as expected: `django.contrib.staticfiles`, `whitenoise.runserver_nostatic`, `django-livereload-server`, etc. daphne's (and channels') `runserver` runs its own server, which `dev` doesn't support: it stops with a message saying to use `runserver`.
-* **Setup done ahead:** the next server runs `django.setup()` before you save. It is used only if no project file it read has changed since; otherwise the reload works as before and logs why. `DJ_SPRY_WARM=0` turns this off.
+## Preventing threads
 
-## Settings that start threads
-
-Settings that start threads (e.g. `sentry_sdk.init()` in `settings.py`) keep every library module that reads settings at import out of the preloader, because the preloader must not have threads when it forks. `dj-spry` warns if that is the case:
+Settings that start threads (e.g. `sentry_sdk.init()` in `settings.py`) keep every library module that reads settings at import out of the preloader, because it cannot have any threads when it forks. `dj-spry` warns if that is the case:
 
 ```
 dj-spry: config/settings.py:479, 526 start threads (opentelemetry, sentry_sdk), so 233 library modules that read settings at import can't be preloaded: each reload imports them again. ...
 ```
 
-They can be moved to an `AppConfig.ready()` instead. List the app first so it runs first:
+They can be moved to an `AppConfig.ready()` instead.
 
 ```python
 # config/apps.py
@@ -86,6 +87,8 @@ class ObservabilityConfig(AppConfig):
 
             sentry_sdk.init(dsn=settings.SENTRY_DSN, ...)
 ```
+
+List the app first so it runs first:
 
 ```python
 # settings.py
@@ -133,7 +136,7 @@ The debugger has to reconnect after each reload, as with stock.
 ## Known limitations
 
 * Unix only (`os.fork`); elsewhere `python -m dj_spry` runs stock `runserver`.
-* If your settings start a thread, see "Settings that start threads" above. Learning in the
+* If your settings start a thread, see "Preventing threads" above. Learning in the
   background stops for a reload: a save never waits for it.
 * A module that starts a thread at import, Python or native (counted from the OS on macOS
   and Linux), is not preloaded. One whose thread has finished by the end of the import is:
