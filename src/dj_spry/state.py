@@ -20,6 +20,8 @@ SERVER_NAMES = "server-names.json"  # written by the child: socket.getfqdn() res
 # Exit code of a server child, then the zygote, then the supervisor: the project's runserver
 # can't run under dj-spry (no edit fixes that), so stop instead of waiting for a change.
 EXIT_UNSUPPORTED = 4
+# Exit code of a warm server whose partial re-import raised: fork a cold server at once.
+EXIT_PARTIAL_FAILED = 5
 
 
 def write_json(state_dir, name, data):

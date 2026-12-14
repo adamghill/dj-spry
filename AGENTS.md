@@ -121,6 +121,9 @@ works is in `docs/adr/` and the docstrings.
   `test_a_warm_server_that_keeps_failing_the_same_way_is_given_up_quietly`.
 - **Connections it opened are closed at serving only if dead**. Guard:
   `test_connections_opened_ahead_are_closed_only_if_they_died`.
+- **Partial re-import is opt-in** (`DJ_SPRY_PARTIAL=1`): drops importers and package attributes;
+  a failure goes cold. Guard: `test_partial_reimport_serves_edits_to_modules_imported_after_setup`,
+  `test_a_failed_partial_reimport_reloads_cold` *(unchecked)*.
 
 **Speedups reuse results, never change them** (`speedups.py`)
 - URL memo hands out copies. Guard: `test_url_memo_hands_out_fresh_objects`.
