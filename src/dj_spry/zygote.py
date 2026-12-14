@@ -17,6 +17,12 @@ Commands arrive one per line on ``--cmd-fd`` from the supervisor:
                 child ask for a new one (``reload PID PATH`` on the request pipe)
 * ``exit``      stop the child and exit
 
+A *warm* server is forked ahead of the next reload, once the current server is up: it runs
+``django.setup()`` and waits. On the next fork it becomes the server itself (it never forks
+again, so threads its ``ready()`` methods start are fine), unless a project file it loaded
+changed since it was forked: then it is killed and a cold server forked instead.
+``DJ_SPRY_WARM=0`` turns this off.
+
 Exit code 3 asks the supervisor for a fresh zygote: a cached module failed to import
 or started a thread, and the next zygote probes everything before importing it.
 Exit code 4 (``state.EXIT_UNSUPPORTED``) passes on a server child's: give up.
@@ -27,18 +33,21 @@ import atexit
 import errno
 import gc
 import importlib
+import json
 import os
 import re
 import select
 import signal
 import socket
 import sys
+import tempfile
 import time
 import traceback
 
 from dj_spry import preload, state
 
 RESTART_ME = 3
+WARM = os.environ.get("DJ_SPRY_WARM", "1") != "0"
 DRAIN_TIMEOUT = 5  # seconds an old child may take to finish its requests (it stops itself sooner)
 
 
@@ -103,6 +112,56 @@ def bind(addr, port, ipv6):
     return sock
 
 
+class Warm:
+    """A server process that ran ``django.setup()`` ahead of the change, waiting to serve."""
+
+    def __init__(self, pid, forked_ns, go_w, changes_w, ready_r):
+        self.pid, self.forked_ns = pid, forked_ns
+        self.go_w, self.changes_w, self.ready_r = go_w, changes_w, ready_r
+        self.buf = b""
+        self.files = None  # project files it loaded, once ready; None while it sets up
+        self.ready_ms = None
+        self.ok = False
+
+    def read_ready(self):
+        """Read its report; True once it is complete (it closes the pipe after writing)."""
+        try:
+            data = os.read(self.ready_r, 65536)
+        except BlockingIOError:
+            return False
+        if data:
+            self.buf += data
+            return False
+        os.close(self.ready_r)
+        self.ready_r = None
+        try:
+            report = json.loads(self.buf or b"{}")
+        except ValueError:
+            report = {}
+        self.files = report.get("files") if report.get("ok") else []
+        self.ok = bool(report.get("ok"))
+        self.ready_ms = report.get("ms")
+        return True
+
+    def fresh(self):
+        """No project file it loaded changed since it was forked (it may hold the old one)."""
+        if not self.ok:
+            return False
+        try:
+            return all(os.stat(f).st_ctime_ns < self.forked_ns for f in self.files)
+        except OSError:  # deleted, renamed
+            return False
+
+    def close(self):
+        for fd in (self.go_w, self.changes_w, self.ready_r):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        self.go_w = self.changes_w = self.ready_r = None
+
+
 class Zygote:
     def __init__(self, ns, sock):
         self.ns = ns
@@ -118,6 +177,7 @@ class Zygote:
         self.settings_threads = bool(session.get("settings_threads"))
         self.probe_all = bool(session.get("probe_all"))
         self.child = None
+        self.warm = None  # Warm: the next server, set up ahead of the change
         self.draining = {}  # pid -> deadline: old children finishing their requests
         self.pending = {}  # socket -> deadline: connections accepted while no child serves
         self.last_exit = None
@@ -299,6 +359,7 @@ class Zygote:
                 self.draining[pid] = now + 1
 
     def stop_all(self):
+        self.discard_warm()
         self.stop_child()
         while self.draining:
             self.reap()
@@ -309,6 +370,9 @@ class Zygote:
     def fork_child(self, started, saved=None):
         """``started``: when the change was noticed. ``saved``: when the file was saved, for the
         "ready N ms after the save" line."""
+        if self.use_warm(started, saved):
+            return
+        self.discard_warm()
         self.stop_child()
         self.close_pending()  # idle connections the child would never hear from
         sys.stdout.flush()
@@ -320,39 +384,178 @@ class Zygote:
             pass
         pid = os.fork()
         if pid == 0:  # pragma: no cover - runs in the child
-            code, output = 1, None
-            try:
-                for fd in (self.ns.cmd_fd, w, self.req_r):
-                    os.close(fd)
-                from dj_spry import child
-
-                output = child.capture_stderr()
-
-                child.main(
+            for fd in (self.ns.cmd_fd, w, self.req_r):
+                os.close(fd)
+            self.server_process(
+                lambda child: child.main(
                     self.sock.fileno(), self.ns.runserver_args, self.state_dir, started, r, self.req_w, saved=saved
                 )
-                code = 0
-            except SystemExit as e:
-                code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
-                if not isinstance(e.code, int) and e.code is not None:
-                    print(e.code, file=sys.stderr)
-            except KeyboardInterrupt:
-                code = 0
-            except BaseException:  # noqa: BLE001 - report anything the server child raises
-                traceback.print_exc()
-            finally:
-                try:
-                    atexit._run_exitfuncs()
-                    sys.stdout.flush()
-                    sys.stderr.flush()
-                    if code and output is not None:  # for the 503 page
-                        state.write_json(self.state_dir, state.CHILD_ERROR, {"output": output.text()})
-                finally:
-                    os._exit(code)
+            )
         os.close(r)
         os.set_blocking(w, False)  # a stuck child must not stall the zygote
         self.child, self.child_w = pid, w
         state.write_json(self.state_dir, state.CHILD_PID, {"pid": pid, "started": started})
+
+    def server_process(self, body):  # pragma: no cover - runs in a forked server
+        """Run ``body(child_module)`` as a server process; never returns."""
+        code, output = 1, None
+        try:
+            from dj_spry import child
+
+            output = child.capture_stderr()
+            body(child)
+            code = 0
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+            if not isinstance(e.code, int) and e.code is not None:
+                print(e.code, file=sys.stderr)
+        except KeyboardInterrupt:
+            code = 0
+        except BaseException:  # noqa: BLE001 - report anything the server child raises
+            traceback.print_exc()
+        finally:
+            try:
+                atexit._run_exitfuncs()
+                sys.stdout.flush()
+                sys.stderr.flush()
+                if code and output is not None:  # for the 503 page
+                    state.write_json(self.state_dir, state.CHILD_ERROR, {"output": output.text()})
+            finally:
+                os._exit(code)
+
+    # -- the warm server -------------------------------------------------------
+
+    def spawn_warm(self):
+        """Fork the next server now, to run ``django.setup()`` before the change it will serve."""
+        if not WARM or self.warm is not None or self.child is None:
+            return
+        go_r, go_w = os.pipe()
+        changes_r, changes_w = os.pipe()
+        ready_r, ready_w = os.pipe()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        forked_ns = time.time_ns()
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - runs in the warm server
+            # The zygote's ends, and the serving child's pipe: the child must see EOF when the
+            # zygote dies, not wait on this process.
+            for fd in (self.ns.cmd_fd, go_w, changes_w, ready_r, self.req_r, self.child_w):
+                if fd is not None:
+                    os.close(fd)
+            for conn in self.pending:
+                conn.close()
+            self.server_process(lambda child: self.warm_server(child, go_r, changes_r, ready_w))
+        for fd in (go_r, changes_r, ready_w):
+            os.close(fd)
+        os.set_blocking(ready_r, False)
+        self.warm = Warm(pid, forked_ns, go_w, changes_w, ready_r)
+
+    def warm_server(self, child, go_r, changes_r, ready_w):  # pragma: no cover - runs in the warm server
+        t = time.perf_counter()
+        inherited = set(sys.modules)
+        # Held back until it serves, so the log reads as it would from a server started then.
+        held = [tempfile.TemporaryFile(), tempfile.TemporaryFile()]  # noqa: SIM115 - closed when it serves
+        real = [os.dup(1), os.dup(2)]
+        os.dup2(held[0].fileno(), 1)
+        os.dup2(held[1].fileno(), 2)
+        opened, recording = set(), [True]
+
+        def hook(event, args):  # files ready() methods read, not only imported modules
+            # Only reads: what it writes (bytecode, a log) can't be stale.
+            if recording[0] and event == "open" and isinstance(args[0], str) and not args[0].endswith(".pyc"):
+                mode, flags = args[1], args[2]
+                if (mode is None or not set(str(mode)) & set("wax+")) and not flags & (os.O_WRONLY | os.O_RDWR):
+                    opened.add(args[0])
+
+        sys.addaudithook(hook)
+        try:
+            prepared, ok = child.prepare(), True
+        except (Exception, SystemExit):  # noqa: BLE001 - a cold server will hit it again and show it
+            prepared, ok = None, False
+        recording[0] = False
+        sys.stdout.flush()
+        sys.stderr.flush()
+        files = set(opened)
+        for name, module in list(sys.modules.items()):
+            if name not in inherited:
+                f = getattr(module, "__file__", None)
+                if isinstance(f, str):
+                    files.add(f)
+        inside = os.path.join(self.ns.project_dir, "")
+        cache = os.path.join(self.ns.project_dir, ".dj_spry_cache", "")
+        files = sorted(
+            {r for r in (os.path.realpath(f) for f in files) if r.startswith(inside) and not r.startswith(cache)}
+        )
+        setup_ms = (time.perf_counter() - t) * 1000
+        report = {"ok": ok, "files": files, "ms": setup_ms}
+        with os.fdopen(ready_w, "wb") as f:
+            f.write(json.dumps(report).encode())
+        line = b""
+        with os.fdopen(go_r, "rb", buffering=0) as f:
+            line = f.readline()
+        if not line or not ok:  # the zygote is gone, or it won't use this one
+            os._exit(0)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        for fd, h in zip((1, 2), held):
+            os.dup2(real[fd - 1], fd)
+            os.close(real[fd - 1])
+            h.seek(0)
+            data = h.read()
+            if data:
+                os.write(fd, data)
+            h.close()
+        times = [float(x) for x in line.split()]
+        child.serve(
+            prepared,
+            self.sock.fileno(),
+            self.ns.runserver_args,
+            self.state_dir,
+            times[0],
+            changes_r,
+            self.req_w,
+            saved=times[1] if len(times) > 1 else None,
+            ahead_ms=setup_ms,
+        )
+
+    def use_warm(self, started, saved):
+        """Hand the reload to the warm server; False when there is none ready and fresh."""
+        w = self.warm
+        if w is not None:
+            forget_warm(self.state_dir)
+        if w is None or w.files is None or not w.fresh():
+            return False
+        self.warm = None
+        self.stop_child()
+        self.close_pending()
+        try:
+            os.unlink(os.path.join(self.state_dir, state.CHILD_ERROR))
+        except FileNotFoundError:
+            pass
+        try:
+            os.write(w.go_w, f"{started} {saved or ''}\n".encode())
+        except OSError:  # it died: start one cold
+            w.close()
+            self.draining[w.pid] = time.monotonic()
+            return False
+        os.close(w.go_w)
+        w.go_w = None
+        os.set_blocking(w.changes_w, False)
+        self.child, self.child_w = w.pid, w.changes_w
+        state.write_json(self.state_dir, state.CHILD_PID, {"pid": w.pid, "started": started})
+        return True
+
+    def discard_warm(self):
+        w, self.warm = self.warm, None
+        if w is None:
+            return
+        forget_warm(self.state_dir)
+        try:
+            os.kill(w.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        w.close()
+        self.draining[w.pid] = time.monotonic() + 1  # reaped with the old children
 
     # -- while no child is serving ---------------------------------------------
 
@@ -398,6 +601,7 @@ class Zygote:
             self.fork_child(times[0], saved=times[1] if len(times) > 1 else None)
         elif cmd == "learn":
             self.learn()
+            self.spawn_warm()
         elif cmd == "changed" and self.child is not None:
             try:
                 os.write(self.child_w, f"{rest}\n".encode())
@@ -431,7 +635,15 @@ class Zygote:
                 self.kill_stragglers()
                 self.close_pending(expired_only=True)
                 watch = [fd, self.req_r, *self.pending] + ([self.sock] if self.child is None else [])
+                if self.warm is not None and self.warm.ready_r is not None:
+                    watch.append(self.warm.ready_r)
                 ready = select.select(watch, [], [], 0.25)[0]
+                w = self.warm
+                if w is not None and w.ready_r in ready and w.read_ready():
+                    if w.ok:
+                        state.write_json(self.state_dir, state.WARM, {"pid": w.pid, "setup_ms": w.ready_ms})
+                    else:
+                        self.discard_warm()
                 if self.req_r in ready:
                     self.child_requests()
                 # Commands first: a pending "fork" beats answering 503.
@@ -452,6 +664,13 @@ class Zygote:
         finally:
             self.close_pending()
             self.stop_all()
+
+
+def forget_warm(state_dir):
+    try:
+        os.unlink(os.path.join(state_dir, state.WARM))
+    except FileNotFoundError:
+        pass
 
 
 def settings_threads_message(n, starts, settings_path, project_dir):

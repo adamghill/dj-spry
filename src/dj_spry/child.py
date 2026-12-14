@@ -284,7 +284,13 @@ def unsupported(cmd):
     raise SystemExit(state.EXIT_UNSUPPORTED)
 
 
-def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None, saved=None):
+def prepare():
+    """Everything a server does before it needs the changed code: the environment,
+    ``django.setup()`` and finding the runserver command.
+
+    A warm server runs this ahead of the change (see ``Zygote.spawn_warm``); a cold one runs
+    it right before ``serve``. Returns what ``serve`` needs.
+    """
     inherited = set(sys.modules)
     # Stock runs the server in the reloader's inner process, which has RUN_MAIN set;
     # projects use it to do things once (start a debugger, open a browser).
@@ -293,18 +299,25 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
         os.environ.pop("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", None)
     signal.signal(signal.SIGINT, signal.default_int_handler)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    if changes_fd is not None:
-        listen(changes_fd)
 
     import django
 
     django.setup()
-    speedups.install_url_memo(os.getcwd())
 
     from django.core.management import get_commands, load_command_class
 
     app = get_commands()["runserver"]
     cmd = app if not isinstance(app, str) else load_command_class(app, "runserver")
+    return inherited, cmd
+
+
+def serve(
+    prepared, sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None, saved=None, ahead_ms=None
+):
+    inherited, cmd = prepared
+    if changes_fd is not None:
+        listen(changes_fd)
+    speedups.install_url_memo(os.getcwd())
     unsupported(cmd)
     migrations = speedups.MigrationCheckCache(os.getcwd())
     migrations.install(cmd)
@@ -321,7 +334,12 @@ def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_f
         report(state_dir, started, inherited, migration_check_skipped=migrations.skipped)
         took = (time.time() - (saved or started)) * 1000
         since = "the save" if saved else "starting"
-        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after {since}", flush=True)
+        ahead = f" (setup done ahead, {ahead_ms:.0f} ms)" if ahead_ms is not None else ""
+        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after {since}{ahead}", flush=True)
 
     cmd.on_bind = on_bind
     cmd.run_from_argv([sys.argv[0], "runserver", *runserver_args, "--noreload"])
+
+
+def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None, saved=None):
+    serve(prepare(), sock_fd, runserver_args, state_dir, started, changes_fd, request_fd, saved)

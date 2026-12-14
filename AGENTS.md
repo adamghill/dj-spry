@@ -28,6 +28,12 @@ never touches `~/.cache`.
   native threads too). Threads that already finished are fine; on macOS that needs
   `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` in the zygote (macOS checks "ever had a thread"),
   which the supervisor sets and the child removes.
+- **A warm server is set up ahead and never forked from** (`Zygote.spawn_warm`): once the
+  current server reports, the zygote forks the next one, which runs `django.setup()` and waits
+  with its output held back. On a reload it becomes the server (threads its `ready()` methods
+  start are fine), but only if no project file it read, module or not (an audit hook records
+  opens), has a ctime from after its fork. Otherwise it is killed and a cold server forked.
+  `DJ_SPRY_WARM=0` turns it off.
 - **The zygote never runs an import that fails.** Candidates are imported in a throwaway fork
   first (`preload.probe`); only clean ones are imported in the zygote. Cached modules skip the
   probe, so a failure among them marks the module bad and restarts the zygote.
@@ -128,5 +134,8 @@ never touches `~/.cache`.
 - Interpreter flags not passed on (`dj_spry.interpreter_flags`) -> the `manage.py dev` case of
   `test_python_u_makes_a_print_in_a_view_show_at_once` fails. The harness sets
   `PYTHONUNBUFFERED=1` unless told not to, which hid this.
+- Warm server used without the ctime check (`Warm.fresh`) ->
+  `test_the_warm_server_serves_a_view_edit_but_not_after_a_file_it_read_changed` fails.
+- Warm server's setup output not held back -> `test_a_warm_server_holds_back_its_setup_output_until_it_serves` fails.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

@@ -675,3 +675,72 @@ def get_html(port, path):
         return r.status, r.read().decode()
     finally:
         conn.close()
+
+
+def wait_warm(server, timeout=20):
+    """Until a warm server (django.setup() done ahead) is ready for the next reload."""
+    deadline = time.monotonic() + timeout
+    while state.read_json(server.state_dir, state.WARM) is None:
+        assert time.monotonic() < deadline, server.output()
+        time.sleep(0.05)
+
+
+def test_the_warm_server_serves_a_view_edit_but_not_after_a_file_it_read_changed(tmp_path):
+    project = copy_example(tmp_path / "proj")
+    # ready() reads a file no watcher reports: stock's next server reads it again, so must ours.
+    (project / "greeting.txt").write_text("hello")
+    apps = project / "shop/apps.py"
+    apps.write_text(
+        apps.read_text().replace(
+            "    def ready(self):\n",
+            "    def ready(self):\n"
+            "        from django.conf import settings\n\n"
+            '        settings.GREETING = (Path(__file__).resolve().parent.parent / "greeting.txt").read_text()\n',
+        )
+    )
+    edit(
+        project / "shop/views.py",
+        "return HttpResponse(MESSAGE)",
+        'return HttpResponse(MESSAGE + " " + settings.GREETING)',
+    )
+    with Server(project) as server:
+        wait_for(server.port, "/", lambda s, b: b == "v1 hello")
+        wait_learned(server)
+        wait_warm(server)
+        warm = state.read_json(server.state_dir, state.WARM)["pid"]
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(server.port, "/", lambda s, b: b == "v2 hello")
+        assert pid(server) == str(warm)
+        assert server.output().count("setup done ahead") == 1
+
+        wait_warm(server)
+        warm = state.read_json(server.state_dir, state.WARM)["pid"]
+        (project / "greeting.txt").write_text("bonjour")  # the warm server read the old one
+        edit(project / "shop/views.py", 'MESSAGE = "v2"', 'MESSAGE = "v3"')
+        wait_for(server.port, "/", lambda s, b: b == "v3 bonjour")
+        assert pid(server) != str(warm)
+        assert server.output().count("setup done ahead") == 1
+
+        wait_warm(server)  # a model change: the warm server imported the old models
+        warm = state.read_json(server.state_dir, state.WARM)["pid"]
+        edit(project / "shop/models.py", "max_length=100", "max_length=101")
+        wait_for(server.port, "/", lambda s, b: b == "v3 bonjour" and pid(server) != str(warm))
+        assert server.output().count("setup done ahead") == 1
+
+
+def test_a_warm_server_holds_back_its_setup_output_until_it_serves(tmp_path):
+    project = copy_example(tmp_path / "proj")
+    apps = project / "shop/apps.py"
+    apps.write_text(
+        apps.read_text().replace("    def ready(self):\n", '    def ready(self):\n        print("ready() ran")\n')
+    )
+    with Server(project) as server:
+        wait_learned(server)
+        wait_warm(server)
+        assert server.output().count("ready() ran") == 1  # the first server's, not the warm one's yet
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(server.port, "/", lambda s, b: b == "v2")
+        out = server.output()
+        assert out.count("ready() ran") == 2
+        last = out.rindex("ready() ran")
+        assert out.rindex("shop/views.py changed") < last < out.rindex("setup done ahead")
