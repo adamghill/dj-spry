@@ -43,6 +43,7 @@ python manage.py dev  # takes the same arguments as runserver
 * **No stale bytecode:** prevent two same-size edits within a second from running old .pyc files.
 * **Cached reversed URLs:** Django turns every URL regex into reverse-lookup templates; with many `ModelAdmin`s that is thousands of patterns. `dj-spry` memoizes them for use by the next fork.
 * **Unapplied-migrations check is skipped when possible:** it is skipped when nothing it depends on changed since a check that found nothing: migration files (names, sizes, mtimes), the rows in `django_migrations`, and the default database, `INSTALLED_APPS`, `AUTH_USER_MODEL` and `MIGRATION_MODULES` settings.
+* **Code outside the project:** editable installs and code on `PYTHONPATH` reload like project code.
 * **Environment files:** `.env` and `.env.*` files in the project start a new preloader (settings may read them) when they change.
 * **Integrates with other libraries:** packages that override the `runserver` command like `django.contrib.staticfiles`, `whitenoise.runserver_nostatic`, `django-livereload-server`, etc. all work as expected. Note: the `daphne` `runserver` is not supported.
 * **Warmed setup:** the next fork runs `django.setup()` as soon as possible -- depending on what files get updated, it either gets used or ignored. Set `DJ_SPRY_WARM=0` to disable this feature.
@@ -135,47 +136,21 @@ The debugger has to reconnect after each reload, as with stock.
 
 ## Known limitations
 
-* Unix only (`os.fork`); elsewhere `python -m dj_spry` runs stock `runserver`.
-* If your settings start a thread, see "Preventing threads" above. Learning in the
-  background stops for a reload: a save never waits for it.
-* A module that starts a thread at import, Python or native (counted from the OS on macOS
-  and Linux), is not preloaded. One whose thread has finished by the end of the import is:
-  that's safe to fork. On macOS dj-spry sets `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` for
-  the zygote, because macOS otherwise aborts a child forked from any process that ever had a
-  thread once it touches an Objective-C class (proxy lookup does), and importing
-  OpenTelemetry's SDK (logfire) runs a brief thread pool. Server processes take the variable
-  out again, so subprocesses your code starts keep macOS's default. `--exclude MODULE` keeps
-  a module out of the zygote and `--no-preload` turns preloading off.
-* A library imported before `django.setup()` that silently behaves differently when apps
-  aren't ready (instead of raising) would be preloaded in that state. None found so far.
-  Signal receivers and system checks registered by preloaded modules are registered earlier
-  than under stock, so their order relative to project registrations can differ.
-* All children share the zygote's hash seed; stock gets a new one per restart. Likewise any
-  state a preloaded module creates at import time (a random ID, a start time) is the
-  zygote's, shared by every child. django-browser-reload relies on a per-process ID, so it is
-  never preloaded (`preload.NEVER_PRELOAD`), nor is debugpy; use `--exclude` for others like it.
-* Code in `settings.py` runs once in the zygote when a preloaded library loads settings, not
-  again in each server, and without `RUN_MAIN` set. Code that should run once per server
-  belongs in `AppConfig.ready()`.
-* Directories registered through `watch_dir` outside the project (e.g. template directories in
-  site-packages) aren't watched. Files added to `extra_files` are, wherever they are.
-* A change to an imported module restarts without sending `file_changed`; a receiver can't
-  veto that restart as it can under stock.
-* `SERVER_NAME` (`socket.getfqdn()` of the address, a reverse DNS lookup taking 10+ ms on
-  macOS) is looked up once per run instead of once per reload.
-* A custom `runserver` with a different `default_port` or `default_addr` isn't honored when no
-  address is given: the socket is bound with stock's defaults. Pass the address to `dev`.
-* An edit to a zygote-loaded file costs about as much as a stock restart.
-* The setup-ahead server runs `ready()` before the change it serves, and is thrown away when a
-  file it read changes (a model, `admin.py`): its `ready()` work (e.g. starting Sentry) then
-  ran for nothing. What it prints during setup is held back and printed when it starts serving.
-  Projects whose models or `admin.py` import their views gain nothing from it on view edits.
-* In Docker, a bind-mounted project may not deliver file events to the container; set
-  `WATCHFILES_FORCE_POLLING=1` to poll instead.
-* On Linux, watching registers every folder in the project with the OS, ignored ones such as
-  `node_modules` included, and a large tree may reach the inotify watch limit
-  (`fs.inotify.max_user_watches`). Untested.
-* Tested on macOS with Python 3.14 and Django 6.1 only. Not yet on Linux or other versions.
+* Unix only (needs `os.fork`); elsewhere `python -m dj_spry` runs the stock `runserver`.
+* Settings that start threads slow reloads down; see "Preventing threads" above.
+* Libraries that start a thread when imported aren't preloaded. `--exclude MODULE` keeps any other module out; `--no-preload` turns preloading off.
+* State a preloaded library creates at import (a random ID, a start time, the hash seed) is shared by every server instead of new each reload. Use `--exclude` for a library that needs it fresh.
+* Signal receivers and system checks from preloaded libraries are registered before the project's, which can change their order.
+* Code in `settings.py` may run once per preloader rather than once per server; put per-server code in `AppConfig.ready()`.
+* `ready()` runs in the next server ahead of time, so background work started there runs twice for a while; see "Background work started in `ready()`" above. That work is wasted when the next server is thrown away (after a model or `admin.py` edit).
+* Editing a preloaded file (e.g. `settings.py`) costs about as much as a stock restart.
+* `watch_dir` folders outside the project aren't watched.
+* A `file_changed` receiver can't stop a reload caused by a Python change.
+* A custom `runserver` with its own default port or address isn't honored; pass the address to `dev`.
+* `SERVER_NAME` is looked up once per run instead of once per reload.
+* Docker bind mounts may not deliver file events; set `WATCHFILES_FORCE_POLLING=1`.
+* On Linux, a large project (e.g. with `node_modules`) may hit the inotify watch limit. Untested.
+* Tested on macOS with Python 3.14 and Django 6.1 only.
 
 ## Development
 
