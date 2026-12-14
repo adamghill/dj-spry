@@ -413,6 +413,39 @@ def test_watch_option_restarts_on_files_outside_the_project(project, tmp_path):
         wait_for(s.port, "/greeting/", lambda st, b: b == "created")
 
 
+def test_code_outside_the_project_reloads_like_stock(project, tmp_path, monkeypatch):
+    # An editable install of a library you work on (recorded in direct_url.json: OS events), and
+    # code reached through PYTHONPATH or a .pth file (polled). Stock watches every loaded module.
+    site, edlib, plainlib = tmp_path / "site", tmp_path / "edlib", tmp_path / "plainlib"
+    (edlib / "edpkg").mkdir(parents=True)
+    (plainlib / "plainpkg").mkdir(parents=True)
+    (edlib / "edpkg/__init__.py").write_text('VALUE = "ed1"\n')
+    (plainlib / "plainpkg/__init__.py").write_text('VALUE = "plain1"\n')
+    info = site / "edpkg-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: edpkg\nVersion: 1.0\n")
+    (info / "direct_url.json").write_text(json.dumps({"url": edlib.as_uri(), "dir_info": {"editable": True}}))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, (site, edlib, plainlib))))
+    edit(
+        project / "shop/views.py",
+        "def message(request):\n    return HttpResponse(MESSAGE)",
+        "def message(request):\n    import edpkg, plainpkg\n\n    return HttpResponse(edpkg.VALUE + plainpkg.VALUE)",
+    )
+    edit(
+        project / "shop/views.py",
+        "import os\n",
+        "import os\n\nimport edpkg  # noqa: F401\nimport plainpkg  # noqa: F401\n",
+    )
+    with Server(project) as s:
+        assert get(s.port, "/") == (200, "ed1plain1")
+        listed = [line for line in s.output().splitlines() if "also watching editable installs:" in line]
+        assert listed and os.path.realpath(edlib) in listed[0]
+        (edlib / "edpkg/__init__.py").write_text('VALUE = "ed2"\n')
+        wait_for(s.port, "/", lambda st, b: b == "ed2plain1")
+        (plainlib / "plainpkg/__init__.py").write_text('VALUE = "plain2"\n')
+        wait_for(s.port, "/", lambda st, b: b == "ed2plain2")
+
+
 def test_cache_lives_in_the_project_and_is_never_committed(server, project):
     wait_learned(server)
     cache = project / ".dj_spry_cache"

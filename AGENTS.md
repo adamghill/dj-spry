@@ -50,6 +50,10 @@ never touches `~/.cache`.
   changes between reloads.
 - **Every file the zygote has loaded is pinned.** A change to one restarts the zygote, whatever
   imported it (libraries import `settings.py` early).
+- **Code outside the project is watched like stock watches it.** Editable installs' source
+  folders (PEP 610 `direct_url.json`, `supervisor.editable_roots`) get OS events like the project;
+  other loaded files outside the project and the standard library (site-packages, `PYTHONPATH`,
+  `.pth` folders) are stat-polled (`Supervisor.external_files`).
 - **The supervisor binds the listening socket; zygotes and children inherit it.** Nothing
   else may close it for good, so connections made during any reload wait in the backlog.
 - **The child runs the project's own runserver command.** Don't reimplement checks, banners or
@@ -146,5 +150,7 @@ never touches `~/.cache`.
   fails (every reload went cold on a real project).
 - Warm server's setup output not held back -> `test_a_warm_server_holds_back_its_setup_output_until_it_serves` fails.
 - No `report_new_modules` after a request -> `test_a_module_first_imported_by_a_request_reloads_when_edited` fails.
+- Polling only site-packages files, or not passing editable folders to watchfiles ->
+  `test_code_outside_the_project_reloads_like_stock` fails.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
+import urllib.request
 from pathlib import PurePosixPath
 
 from dj_spry import interpreter_flags, preload, state
@@ -90,6 +92,27 @@ def is_env_file(path):
 
 def under_any(path, roots):
     return any(path == r or path.startswith(r + os.sep) for r in roots)
+
+
+def editable_roots(project_dir, path=None):
+    """Source folders of editable installs (``pip install -e``, ``uv pip install -e``) outside the
+    project, from the ``direct_url.json`` they record (PEP 610). Watched like the project."""
+    import importlib.metadata
+
+    roots = set()
+    for dist in importlib.metadata.distributions(**({"path": path} if path is not None else {})):
+        try:
+            info = json.loads(dist.read_text("direct_url.json") or "{}")
+        except (ValueError, OSError):
+            continue
+        url = info.get("url", "") if isinstance(info, dict) else ""
+        if not info.get("dir_info", {}).get("editable") or not url.startswith("file:"):
+            continue
+        root = os.path.realpath(urllib.request.url2pathname(urllib.parse.urlparse(url).path))
+        # Not the project, part of it, or a folder holding it: the project is watched already.
+        if os.path.isdir(root) and not under_any(root, [project_dir]) and not under_any(project_dir, [root]):
+            roots.add(root)
+    return sorted(roots)
 
 
 def drop_bytecode(path):
@@ -234,8 +257,9 @@ class Watcher:
     polling. Library files outside the project (site-packages) are stat-polled.
     """
 
-    def __init__(self, project_dir, external_files, extra=(), state_dir=None):
+    def __init__(self, project_dir, external_files, extra=(), state_dir=None, editable=()):
         self.project_dir = project_dir
+        self.editable = list(editable)  # editable installs' source folders: OS events, like the project
         # dj-spry's own files, written while serving, are never changes
         self.own = [os.path.realpath(state_dir)] if state_dir else []
         self.external_files = external_files  # callable -> iterable of paths
@@ -279,6 +303,7 @@ class Watcher:
             self._stat(self.extra_polled)
             for changes in self.watchfiles.watch(
                 self.project_dir,
+                *self.editable,
                 *self.extra_watched,
                 watch_filter=self.watchfiles.DefaultFilter(
                     ignore_dirs=sorted({*self.watchfiles.DefaultFilter.ignore_dirs, *IGNORED_DIRS}),
@@ -292,7 +317,7 @@ class Watcher:
                 changed = {os.path.realpath(p) for _, p in changes}
                 yield changed | self._stat(self.external_files()) | self._stat(self.extra_polled)
         else:
-            polled = lambda: [*self._project_files(), *self._extra_files()]
+            polled = lambda: [*self._project_files(), *self._extra_files(), *self._editable_files()]
             self._stat(polled())
             while True:
                 time.sleep(0.5)
@@ -309,6 +334,12 @@ class Watcher:
                     yield from (os.path.realpath(os.path.join(root, f)) for f in files)
             else:
                 yield p
+
+    def _editable_files(self):
+        for p in self.editable:
+            for root, dirs, files in os.walk(p):
+                dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+                yield from (os.path.join(root, f) for f in files)
 
     def _extra_files(self):
         for p in [*self.extra_watched, *self.extra_polled]:
@@ -349,6 +380,8 @@ class Supervisor:
         self.started_zygote_at = None
         self.learned = None
         self.site_roots = preload.site_roots()
+        self.stdlib_roots = tuple(r for r in preload.library_roots() if r not in self.site_roots)
+        self.editable = editable_roots(project_dir)
         self.hashes = ContentHashes()
         self.packages = preload.environment()
         self.packages_changed_at = None
@@ -430,12 +463,18 @@ class Supervisor:
     # -- state -----------------------------------------------------------------
 
     def external_files(self):
-        """Library files the zygote or the child loaded, outside the project: stat-polled."""
+        """Files the zygote or the child loaded outside the project, as stock watches every loaded
+        module: stat-polled. site-packages, ``PYTHONPATH``, ``.pth`` folders; not the standard
+        library, nor editable installs (watched with OS events)."""
         files = set((state.read_json(self.state_dir, state.ZYGOTE) or {}).get("pinned", []))
         rep = state.read_json(self.state_dir, state.CHILD_REPORT) or {}
         files.update(f for _, f in rep.get("modules", []) if f)
         outside = [
-            f for f in files if preload.under(f, self.site_roots) and not f.startswith(self.project_dir + os.sep)
+            f
+            for f in files
+            if not f.startswith(self.project_dir + os.sep)
+            and (preload.under(f, self.site_roots) or not preload.under(f, self.stdlib_roots))
+            and not preload.under(f, self.editable)
         ]
         # files autoreload_started receivers watch, wherever they are
         watched = (real for _, real in rep.get("watch", {}).get("files", []))
@@ -520,8 +559,12 @@ class Supervisor:
             self.send(f"fork {ts} {saved_at(paths, ts)}")
 
     def run(self):
-        watcher = Watcher(self.project_dir, self.external_files, self.watch, state_dir=self.state_dir)
+        watcher = Watcher(
+            self.project_dir, self.external_files, self.watch, state_dir=self.state_dir, editable=self.editable
+        )
         log(f"watching {self.project_dir} with {watcher.kind}")
+        if self.editable:
+            log("also watching editable installs: " + ", ".join(self.editable))
         if self.watch:
             log("also watching " + ", ".join(os.path.relpath(w, self.project_dir) for w in self.watch))
         started = time.time()

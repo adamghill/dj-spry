@@ -1,11 +1,12 @@
 """What the supervisor does for each kind of change (no processes involved)."""
 
+import json
 import os
 
 import pytest
 
 from dj_spry import preload
-from dj_spry.supervisor import glob_match, plan, segments_match
+from dj_spry.supervisor import editable_roots, glob_match, plan, segments_match
 
 P = "/proj"
 VIEWS, SETTINGS, UNUSED = f"{P}/shop/views.py", f"{P}/proj/settings.py", f"{P}/scripts/tool.py"
@@ -226,3 +227,28 @@ def test_events_for_files_nobody_changed_are_not_saves(tmp_path):
     os.chmod(f, 0o600)  # metadata changes move ctime too: an event, not "nobody touched it"
     assert hashes.untouched([str(f)]) == set()
     assert hashes.untouched([str(tmp_path / "never_hashed.html")]) == set()
+
+
+def test_editable_roots_come_from_direct_url_json_outside_the_project(tmp_path):
+    site, proj = tmp_path / "site", tmp_path / "work" / "proj"
+    proj.mkdir(parents=True)
+    (tmp_path / "lib").mkdir()
+
+    def dist(name, direct_url):
+        d = site / f"{name}-1.0.dist-info"
+        d.mkdir(parents=True)
+        (d / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n")
+        if direct_url is not None:
+            (d / "direct_url.json").write_text(direct_url)
+
+    def editable(path):
+        return json.dumps({"url": (tmp_path / path).as_uri(), "dir_info": {"editable": True}})
+
+    dist("sibling", editable("lib"))  # the one to watch
+    dist("itself", editable("work/proj"))  # the project: watched already
+    dist("parent", editable("work"))  # holds the project
+    dist("gone", editable("missing"))
+    dist("pinned", json.dumps({"url": (tmp_path / "lib").as_uri(), "dir_info": {}}))  # not editable
+    dist("broken", "{not json")
+    dist("plain", None)
+    assert editable_roots(os.path.realpath(proj), path=[str(site)]) == [os.path.realpath(tmp_path / "lib")]
