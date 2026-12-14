@@ -32,7 +32,9 @@ never touches `~/.cache`.
   current server reports, the zygote forks the next one, which runs `django.setup()` and waits
   with its output held back. On a reload it becomes the server (threads its `ready()` methods
   start are fine), but only if no project file it read, module or not (an audit hook records
-  opens), has a ctime from after its fork. Otherwise it is killed and a cold server forked.
+  opens), has a ctime from after its fork, and none it looked for and didn't find has appeared
+  (package metadata probes files that don't exist). Library files are left out, even in a
+  `.venv` inside the project. Each cold fallback logs why. Otherwise it is killed and a cold server forked.
   `DJ_SPRY_WARM=0` turns it off.
 - **The zygote never runs an import that fails.** Candidates are imported in a throwaway fork
   first (`preload.probe`); only clean ones are imported in the zygote. Cached modules skip the
@@ -136,6 +138,8 @@ never touches `~/.cache`.
   `PYTHONUNBUFFERED=1` unless told not to, which hid this.
 - Warm server used without the ctime check (`Warm.fresh`) ->
   `test_the_warm_server_serves_a_view_edit_but_not_after_a_file_it_read_changed` fails.
+- Files the warm server didn't find counted as changed -> `test_files_the_warm_server_did_not_find_only_count_once_they_appear`
+  fails (every reload went cold on a real project).
 - Warm server's setup output not held back -> `test_a_warm_server_holds_back_its_setup_output_until_it_serves` fails.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

@@ -744,3 +744,42 @@ def test_a_warm_server_holds_back_its_setup_output_until_it_serves(tmp_path):
         assert out.count("ready() ran") == 2
         last = out.rindex("ready() ran")
         assert out.rindex("shop/views.py changed") < last < out.rindex("setup done ahead")
+
+
+def test_files_the_warm_server_did_not_find_only_count_once_they_appear(tmp_path):
+    project = copy_example(tmp_path / "proj")
+    # Package metadata lookups probe files that don't exist; so may ready(), for an optional config.
+    apps = project / "shop/apps.py"
+    apps.write_text(
+        apps.read_text().replace(
+            "    def ready(self):\n",
+            "    def ready(self):\n"
+            "        from django.conf import settings\n\n"
+            '        optional = Path(__file__).resolve().parent.parent / "optional.txt"\n'
+            '        settings.OPTIONAL = optional.read_text() if optional.exists() else "none"\n'
+            "        try:\n"
+            "            open(optional).close()\n"
+            "        except FileNotFoundError:\n"
+            "            pass\n",
+        )
+    )
+    edit(
+        project / "shop/views.py",
+        "return HttpResponse(MESSAGE)",
+        'return HttpResponse(MESSAGE + " " + settings.OPTIONAL)',
+    )
+    with Server(project) as server:
+        wait_learned(server)
+        wait_warm(server)
+        warm = state.read_json(server.state_dir, state.WARM)["pid"]
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(server.port, "/", lambda s, b: b == "v2 none")
+        assert pid(server) == str(warm)  # still missing: nothing changed
+
+        wait_warm(server)
+        warm = state.read_json(server.state_dir, state.WARM)["pid"]
+        (project / "optional.txt").write_text("found")
+        edit(project / "shop/views.py", 'MESSAGE = "v2"', 'MESSAGE = "v3"')
+        wait_for(server.port, "/", lambda s, b: b == "v3 found")
+        assert pid(server) != str(warm)
+        assert "optional.txt changed since it was set up" in server.output()

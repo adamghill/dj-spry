@@ -120,8 +120,10 @@ class Warm:
         self.go_w, self.changes_w, self.ready_r = go_w, changes_w, ready_r
         self.buf = b""
         self.files = None  # project files it loaded, once ready; None while it sets up
+        self.missing = []  # project files it looked for and didn't find
         self.ready_ms = None
         self.ok = False
+        self.error = None
 
     def read_ready(self):
         """Read its report; True once it is complete (it closes the pipe after writing)."""
@@ -139,18 +141,26 @@ class Warm:
         except ValueError:
             report = {}
         self.files = report.get("files") if report.get("ok") else []
+        self.missing = report.get("missing", [])
         self.ok = bool(report.get("ok"))
         self.ready_ms = report.get("ms")
+        self.error = report.get("error")
         return True
+
+    def stale(self):
+        """Project files it loaded that changed (or went away) since it was forked."""
+        out = []
+        for f in self.files or ():
+            try:
+                if os.stat(f).st_ctime_ns >= self.forked_ns:
+                    out.append(f)
+            except OSError:
+                out.append(f)
+        return out + [f for f in self.missing if os.path.exists(f)]
 
     def fresh(self):
         """No project file it loaded changed since it was forked (it may hold the old one)."""
-        if not self.ok:
-            return False
-        try:
-            return all(os.stat(f).st_ctime_ns < self.forked_ns for f in self.files)
-        except OSError:  # deleted, renamed
-            return False
+        return self.ok and not self.stale()
 
     def close(self):
         for fd in (self.go_w, self.changes_w, self.ready_r):
@@ -178,6 +188,7 @@ class Zygote:
         self.probe_all = bool(session.get("probe_all"))
         self.child = None
         self.warm = None  # Warm: the next server, set up ahead of the change
+        self.warm_failed = None  # why the last one's setup failed
         self.draining = {}  # pid -> deadline: old children finishing their requests
         self.pending = {}  # socket -> deadline: connections accepted while no child serves
         self.last_exit = None
@@ -468,10 +479,11 @@ class Zygote:
                     opened.add(args[0])
 
         sys.addaudithook(hook)
+        error = None
         try:
             prepared, ok = child.prepare(), True
-        except (Exception, SystemExit):  # noqa: BLE001 - a cold server will hit it again and show it
-            prepared, ok = None, False
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - a cold server will hit it again and show it
+            prepared, ok, error = None, False, f"{type(e).__name__}: {e}"
         recording[0] = False
         sys.stdout.flush()
         sys.stderr.flush()
@@ -482,12 +494,16 @@ class Zygote:
                 if isinstance(f, str):
                     files.add(f)
         inside = os.path.join(self.ns.project_dir, "")
-        cache = os.path.join(self.ns.project_dir, ".dj_spry_cache", "")
-        files = sorted(
-            {r for r in (os.path.realpath(f) for f in files) if r.startswith(inside) and not r.startswith(cache)}
-        )
+        # Not library files, even in a .venv inside the project: installs start a fresh zygote.
+        outside = tuple(os.path.join(p, "") for p in (os.path.join(self.ns.project_dir, ".dj_spry_cache"), *self.roots))
+        project = {
+            r for r in (os.path.realpath(f) for f in files) if r.startswith(inside) and not r.startswith(outside)
+        }
+        # Files it looked for and didn't find (package metadata probes, optional configs):
+        # a change only if they appear.
+        missing = sorted(f for f in project if not os.path.exists(f))
         setup_ms = (time.perf_counter() - t) * 1000
-        report = {"ok": ok, "files": files, "ms": setup_ms}
+        report = {"ok": ok, "files": sorted(project - set(missing)), "missing": missing, "ms": setup_ms, "error": error}
         with os.fdopen(ready_w, "wb") as f:
             f.write(json.dumps(report).encode())
         line = b""
@@ -523,7 +539,7 @@ class Zygote:
         w = self.warm
         if w is not None:
             forget_warm(self.state_dir)
-        if w is None or w.files is None or not w.fresh():
+        if WARM and self.why_not_warm(w):
             return False
         self.warm = None
         self.stop_child()
@@ -544,6 +560,22 @@ class Zygote:
         self.child, self.child_w = w.pid, w.changes_w
         state.write_json(self.state_dir, state.CHILD_PID, {"pid": w.pid, "started": started})
         return True
+
+    def why_not_warm(self, w):
+        """Log why the reload can't use the warm server; None when it can."""
+        if w is None:
+            why = "none set up yet" if self.warm_failed is None else f"its setup failed ({self.warm_failed})"
+        elif w.files is None:
+            why = "it was still setting up"
+        else:
+            stale = w.stale()
+            if not stale:
+                return None
+            shown = ", ".join(os.path.relpath(f, self.ns.project_dir) for f in stale[:3])
+            more = f" and {len(stale) - 3} more" if len(stale) > 3 else ""
+            why = f"{shown}{more} changed since it was set up"
+        log(f"not using the server set up ahead: {why}")
+        return why
 
     def discard_warm(self):
         w, self.warm = self.warm, None
@@ -640,8 +672,11 @@ class Zygote:
                 ready = select.select(watch, [], [], 0.25)[0]
                 w = self.warm
                 if w is not None and w.ready_r in ready and w.read_ready():
+                    self.warm_failed = None if w.ok else (w.error or "it exited")
                     if w.ok:
-                        state.write_json(self.state_dir, state.WARM, {"pid": w.pid, "setup_ms": w.ready_ms})
+                        state.write_json(
+                            self.state_dir, state.WARM, {"pid": w.pid, "setup_ms": w.ready_ms, "files": w.files}
+                        )
                     else:
                         self.discard_warm()
                 if self.req_r in ready:
