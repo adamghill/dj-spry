@@ -42,6 +42,8 @@ never touches `~/.cache`.
   connection for the migrations check; serving starts by closing connections that died. Otherwise it is killed and a cold server forked.
   Threads its `ready()` methods start run alongside the serving server's until it serves
   (a scheduler would run twice): the first time, it logs who started them (`tell_warm_threads`).
+  Two setups in a row that fail the same way (ready() binds a port the serving server holds)
+  turn it off for that zygote, said once.
   `DJ_SPRY_WARM=0` turns it off.
 - **The zygote never runs an import that fails.** Candidates are imported in a throwaway fork
   first (`preload.probe`); only clean ones are imported in the zygote. Cached modules skip the
@@ -163,5 +165,6 @@ never touches `~/.cache`.
   fails; on an HFS+ disk image, 1 of 8 edits was served stale before this, 0 of 20 after.
 - Hashing every changed path -> `test_only_files_that_could_reload_something_are_read` fails.
 - No `tell_warm_threads`, or telling every time -> `test_threads_ready_starts_in_a_warm_server_are_mentioned_once` fails.
+- Still setting up warm servers after two identical failures -> `test_a_warm_server_that_keeps_failing_the_same_way_is_given_up_quietly` fails.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

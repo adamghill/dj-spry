@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
-from harness import Server, copy_example, edit, get, wait_for
+from harness import Server, copy_example, edit, free_port, get, wait_for
 
 from dj_spry import child, state
 
@@ -817,6 +817,33 @@ def test_threads_ready_starts_in_a_warm_server_are_mentioned_once(tmp_path):
         wait_warm(server)
         out = server.output()
         assert out.count("threads started in ready() (shop) also run in the next server") == 1, out
+
+
+def test_a_warm_server_that_keeps_failing_the_same_way_is_given_up_quietly(tmp_path):
+    # ready() binds a fixed port (a metrics endpoint): the serving server holds it, so a server
+    # set up ahead can't. Reloads work cold; the failure is said twice, then no more tries.
+    project = copy_example(tmp_path / "proj")
+    port = free_port()
+    apps = project / "shop/apps.py"
+    apps.write_text(
+        apps.read_text().replace(
+            "    def ready(self):\n",
+            "    def ready(self):\n"
+            "        import os, socket\n\n"
+            '        if os.environ.get("RUN_MAIN") == "true":\n'
+            "            self.metrics = socket.socket()\n"
+            f'            self.metrics.bind(("127.0.0.1", {port}))\n',
+        )
+    )
+    with Server(project) as server:
+        wait_learned(server)
+        for i in range(2, 6):
+            time.sleep(2)  # the next server's setup fails meanwhile
+            edit(project / "shop/views.py", f'MESSAGE = "v{i - 1}"', f'MESSAGE = "v{i}"')
+            wait_for(server.port, "/", lambda s, b, i=i: b == f"v{i}")
+        out = server.output()
+        assert out.count("not setting up servers ahead any more: setup failed twice (OSError") == 1, out
+        assert out.count("its setup failed") <= 1, out
 
 
 def test_files_the_warm_server_did_not_find_only_count_once_they_appear(tmp_path):

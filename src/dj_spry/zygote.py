@@ -202,6 +202,7 @@ class Zygote:
         self.child = None
         self.warm = None  # Warm: the next server, set up ahead of the change
         self.warm_failed = None  # why the last one's setup failed
+        self.warm_off = False  # two in a row failed the same way: none for this zygote
         self.draining = {}  # pid -> deadline: old children finishing their requests
         self.pending = {}  # socket -> deadline: connections accepted while no child serves
         self.last_exit = None
@@ -451,7 +452,7 @@ class Zygote:
 
     def spawn_warm(self):
         """Fork the next server now, to run ``django.setup()`` before the change it will serve."""
-        if not WARM or self.warm is not None or self.child is None:
+        if not WARM or self.warm_off or self.warm is not None or self.child is None:
             return
         go_r, go_w = os.pipe()
         changes_r, changes_w = os.pipe()
@@ -589,6 +590,8 @@ class Zygote:
         """Log why the reload can't use the warm server; None when it can."""
         if w is None and self.learned_from is None and self.warm_failed is None:
             return "first start"  # nothing to say: there never is one yet
+        if self.warm_off:
+            return "off"  # said once, when it was turned off
         if w is None:
             why = "none set up yet" if self.warm_failed is None else f"its setup failed ({self.warm_failed})"
         elif w.files is None:
@@ -713,7 +716,12 @@ class Zygote:
                 ready = select.select(watch, [], [], 0.25)[0]
                 w = self.warm
                 if w is not None and w.ready_r in ready and w.read_ready():
-                    self.warm_failed = None if w.ok else (w.error or "it exited")
+                    failed = None if w.ok else (w.error or "it exited")
+                    if failed is not None and failed == self.warm_failed:
+                        # ready() binds a fixed port the serving server holds, say: it won't pass.
+                        self.warm_off = True
+                        log(f"not setting up servers ahead any more: setup failed twice ({failed})")
+                    self.warm_failed = failed
                     if w.ok:
                         self.tell_warm_threads(w.threads)
                         state.write_json(
