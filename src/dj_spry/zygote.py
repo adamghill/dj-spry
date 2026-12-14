@@ -779,7 +779,7 @@ def settings_threads_message(n, starts, settings_path, project_dir):
     return (
         f"{where} start threads{owners}, so {modules} can't be preloaded: each reload imports "
         "them again. Start those in an AppConfig.ready() to let dj-spry preload them "
-        '(README: "Settings that start threads").'
+        '(README: "Preventing threads").'
     )
 
 
