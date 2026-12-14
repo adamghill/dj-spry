@@ -35,6 +35,9 @@ never touches `~/.cache`.
   opens), has a ctime from after its fork, and none it looked for and didn't find has appeared
   (package metadata probes files that don't exist). Library files are left out, even in a
   `.venv` inside the project. Each cold fallback logs why.
+  Change events decide (the supervisor sends `touched` with every changed project file before
+  forking); the ctime check is a second guard: alone, it misses same-second changes on
+  1-second-timestamp filesystems and clocks that disagree (VM shares).
   After setup (and after the audit hook stops recording) it opens the default database
   connection for the migrations check; serving starts by closing connections that died. Otherwise it is killed and a cold server forked.
   `DJ_SPRY_WARM=0` turns it off.
@@ -152,5 +155,7 @@ never touches `~/.cache`.
 - No `report_new_modules` after a request -> `test_a_module_first_imported_by_a_request_reloads_when_edited` fails.
 - Polling only site-packages files, or not passing editable folders to watchfiles ->
   `test_code_outside_the_project_reloads_like_stock` fails.
+- `Warm.stale` ignoring `touched` -> `test_a_change_event_makes_a_warm_server_stale_whatever_the_timestamps_say`
+  fails; on an HFS+ disk image, 1 of 8 edits was served stale before this, 0 of 20 after.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

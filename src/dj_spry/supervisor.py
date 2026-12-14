@@ -31,6 +31,7 @@ from dj_spry import interpreter_flags, preload, state
 
 WATCH_STEP_MS = 5
 OBJC_ADDED = "DJ_SPRY_SET_OBJC_FORK_SAFETY"  # dj-spry, not the user, set OBJC_DISABLE_INITIALIZE_FORK_SAFETY
+TOUCHED_MAX = 500  # more changed files than this in one go (a git checkout): "*" instead of a list
 PACKAGES_SETTLE_SECONDS = 1.0  # site-packages unchanged this long: the install is done
 
 IGNORED_DIRS = {
@@ -540,6 +541,9 @@ class Supervisor:
             return
         if ready:
             paths = changed
+        inside = sorted(p for p in paths if p.startswith(self.project_dir + os.sep))
+        if inside:  # before any fork: the warm server may have read one (see Warm.stale)
+            self.send(f"touched {json.dumps(inside if len(inside) <= TOUCHED_MAX else ['*'])}")
         for p in paths:
             if p.endswith(".py"):
                 drop_bytecode(p)

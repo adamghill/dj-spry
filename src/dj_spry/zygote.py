@@ -15,6 +15,8 @@ Commands arrive one per line on ``--cmd-fd`` from the supervisor:
 * ``changed J`` pass changed files (a JSON list) to the child, which sends Django's
                 ``file_changed`` signal for each; a file no receiver handles makes the
                 child ask for a new one (``reload PID PATH`` on the request pipe)
+* ``touched J`` project files whose content changed (a JSON list, or ``"*"`` for too many to
+                list): a warm server that read one holds old code, whatever the timestamps say
 * ``exit``      stop the child and exit
 
 A *warm* server is forked ahead of the next reload, once the current server is up: it runs
@@ -124,6 +126,7 @@ class Warm:
         self.ready_ms = None
         self.ok = False
         self.error = None
+        self.touched = set()  # files the supervisor saw change since the fork; "*": too many to list
 
     def read_ready(self):
         """Read its report; True once it is complete (it closes the pipe after writing)."""
@@ -148,15 +151,22 @@ class Warm:
         return True
 
     def stale(self):
-        """Project files it loaded that changed (or went away) since it was forked."""
+        """Project files it loaded that changed (or went away) since it was forked.
+
+        Change events decide; the ctime check is a second guard. ctime alone misses a change
+        in the same second as the fork on filesystems with 1-second timestamps (HFS+, some
+        network and VM shares), or when the file's clock is behind this one (a VM's).
+        """
+        if "*" in self.touched:
+            return ["(many files)"]
         out = []
         for f in self.files or ():
             try:
-                if os.stat(f).st_ctime_ns >= self.forked_ns:
+                if f in self.touched or os.stat(f).st_ctime_ns >= self.forked_ns:
                     out.append(f)
             except OSError:
                 out.append(f)
-        return out + [f for f in self.missing if os.path.exists(f)]
+        return out + [f for f in self.missing if f in self.touched or os.path.exists(f)]
 
     def fresh(self):
         """No project file it loaded changed since it was forked (it may hold the old one)."""
@@ -643,6 +653,8 @@ class Zygote:
                 os.write(self.child_w, f"{rest}\n".encode())
             except (BlockingIOError, BrokenPipeError):
                 pass
+        elif cmd == "touched" and self.warm is not None:
+            self.warm.touched.update(json.loads(rest))
         elif cmd == "exit":
             return False
         return True
