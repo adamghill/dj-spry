@@ -85,6 +85,7 @@ def tracking_handler(base):
                 self.server.busy(self.request, False)
                 # After the response: URL patterns are normalized by the first request that reverses one.
                 speedups.save_url_memo()
+                report_new_modules()
 
     Handler.__name__ = base.__name__
     return Handler
@@ -239,9 +240,24 @@ def listen(changes_fd):
     threading.Thread(target=run, name="dj-spry-changes", daemon=True).start()
 
 
+_reported = {"count": None, "again": None}  # len(sys.modules) when last reported; how to report again
+_report_lock = threading.Lock()
+
+
+def report_new_modules():
+    """After a request: report again if it imported modules (an import inside a view), so the
+    supervisor watches them too. Stock's reloader rescans ``sys.modules`` every second."""
+    if _reported["again"] is None or len(sys.modules) == _reported["count"]:
+        return
+    with _report_lock:
+        if len(sys.modules) != _reported["count"]:
+            _reported["again"]()
+
+
 def report(state_dir, started, inherited, migration_check_skipped=None):
     # Modules inherited from the zygote are left out: their files are already pinned,
     # and the zygote has them. That is most of them, and realpath() isn't free.
+    _reported["count"] = len(sys.modules)
     modules = []
     for name, module in list(sys.modules.items()):
         if name in inherited:
@@ -358,6 +374,7 @@ def serve(
             reloader = Reloader(request_fd)
             autoreload.autoreload_started.send(sender=reloader)
         report(state_dir, started, inherited, migration_check_skipped=migrations.skipped)
+        _reported["again"] = lambda: report(state_dir, started, inherited, migrations.skipped)
         took = (time.time() - (saved or started)) * 1000
         since = "the save" if saved else "starting"
         ahead = f" (setup done ahead, {ahead_ms:.0f} ms)" if ahead_ms is not None else ""

@@ -119,6 +119,21 @@ def test_error_in_a_module_imported_later_is_watched(server, project):
     wait_for(server.port, "/", lambda s, b: s == 200 and b == "v1")
 
 
+def test_a_module_first_imported_by_a_request_reloads_when_edited(project):
+    # An import inside a view runs on the first request, not at startup; stock watches it once imported.
+    (project / "shop/lazy.py").write_text('VALUE = "lazy1"\n')
+    edit(
+        project / "shop/views.py",
+        "def message(request):\n    return HttpResponse(MESSAGE)",
+        "def message(request):\n    from shop import lazy\n\n    return HttpResponse(lazy.VALUE)",
+    )
+    with Server(project) as server:
+        assert get(server.port, "/") == (200, "lazy1")
+        time.sleep(0.2)  # the report after that request
+        (project / "shop/lazy.py").write_text('VALUE = "lazy2"\n')
+        wait_for(server.port, "/", lambda s, b: b == "lazy2")
+
+
 def test_unrelated_files_do_not_restart(server, project):
     before = pid(server)
     (project / "notes.txt").write_text("hello")

@@ -65,6 +65,8 @@ never touches `~/.cache`.
   asks the zygote for a replacement (request pipe) if no receiver handles them. Other files are
   ignored while serving. Paths go back to the child as the receiver registered them, not as
   realpaths: receivers compare paths.
+  The child reports its modules when it starts serving and again after any request that
+  imported more (an import inside a view), so those are watched too.
 - **Some libraries are never preloaded** (`preload.NEVER_PRELOAD`): their import-time state
   must be new in each child (django-browser-reload's `version_id`), or they break when forked
   (debugpy: `listen()` in a child crashes).
@@ -143,5 +145,6 @@ never touches `~/.cache`.
 - Files the warm server didn't find counted as changed -> `test_files_the_warm_server_did_not_find_only_count_once_they_appear`
   fails (every reload went cold on a real project).
 - Warm server's setup output not held back -> `test_a_warm_server_holds_back_its_setup_output_until_it_serves` fails.
+- No `report_new_modules` after a request -> `test_a_module_first_imported_by_a_request_reloads_when_edited` fails.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.
