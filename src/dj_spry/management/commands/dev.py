@@ -1,6 +1,7 @@
 import os
 import sys
 
+from django.core.management import ManagementUtility
 from django.core.management.base import BaseCommand
 
 from dj_spry import interpreter_flags
@@ -40,8 +41,25 @@ class Command(BaseCommand):
         # project's real runserver command. manage.py already applied --settings.
         project_dir = os.path.dirname(os.path.abspath(argv[0]))
         own, rest = split_args(argv[2:])
+        if not hasattr(os, "fork"):  # Windows
+            run_stock(argv[0], own, rest)
+            return
         args = [sys.executable, *interpreter_flags(), "-m", "dj_spry", "--project-dir", project_dir]
         args += ["--argv0", argv[0], *own, "--", *rest]
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(sys.executable, args)
+
+
+def run_stock(argv0, own, rest):
+    """No ``os.fork()`` (Windows): run the stock runserver in this process, reloader included.
+
+    Not by re-launching: ``os.execv`` on Windows starts a new process and ends this one, which
+    leaves the server detached from the terminal. ``sys.argv`` says ``runserver``, so the
+    reloader's server process runs the stock command too.
+    """
+    print("dj-spry: os.fork() is not available here; running the stock runserver", file=sys.stderr)
+    if own:
+        print(f"dj-spry: ignoring {' '.join(own)} (dj-spry options)", file=sys.stderr)
+    sys.argv = [argv0, "runserver", *rest]
+    ManagementUtility(sys.argv).execute()

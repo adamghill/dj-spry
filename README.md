@@ -136,7 +136,7 @@ The debugger has to reconnect after each reload, as with stock.
 
 ## Known limitations
 
-* Unix only (needs `os.fork`); elsewhere `python -m dj_spry` runs the stock `runserver`.
+* No speedup on Windows (needs `os.fork`): `dev` runs the stock `runserver` there. WSL works; keep the project in the Linux filesystem, not under `/mnt/c`, where changes are polled.
 * Settings that start threads slow reloads down; see "Preventing threads" above.
 * Libraries that start a thread when imported aren't preloaded. `--exclude MODULE` keeps any other module out; `--no-preload` turns preloading off.
 * State a preloaded library creates at import (a random ID, a start time, the hash seed) is shared by every server instead of new each reload. Use `--exclude` for a library that needs it fresh.
