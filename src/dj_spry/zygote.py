@@ -485,6 +485,8 @@ class Zygote:
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a cold server will hit it again and show it
             prepared, ok, error = None, False, f"{type(e).__name__}: {e}"
         recording[0] = False
+        if ok:  # after recording: a database file isn't project code
+            child.connect_ahead()
         sys.stdout.flush()
         sys.stderr.flush()
         files = set(opened)

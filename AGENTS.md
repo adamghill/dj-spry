@@ -34,7 +34,9 @@ never touches `~/.cache`.
   start are fine), but only if no project file it read, module or not (an audit hook records
   opens), has a ctime from after its fork, and none it looked for and didn't find has appeared
   (package metadata probes files that don't exist). Library files are left out, even in a
-  `.venv` inside the project. Each cold fallback logs why. Otherwise it is killed and a cold server forked.
+  `.venv` inside the project. Each cold fallback logs why.
+  After setup (and after the audit hook stops recording) it opens the default database
+  connection for the migrations check; serving starts by closing connections that died. Otherwise it is killed and a cold server forked.
   `DJ_SPRY_WARM=0` turns it off.
 - **The zygote never runs an import that fails.** Candidates are imported in a throwaway fork
   first (`preload.probe`); only clean ones are imported in the zygote. Cached modules skip the

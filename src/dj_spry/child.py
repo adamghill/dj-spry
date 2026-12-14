@@ -311,10 +311,36 @@ def prepare():
     return inherited, cmd
 
 
+def connect_ahead():
+    """Open the default database connection now, in a warm server, for the migrations check.
+
+    A new process's first connect is often the slow part of that check (tens of ms to a
+    Postgres in Docker); the check's query still runs when the server starts, against the
+    database as it is then.
+    """
+    from django.db import DEFAULT_DB_ALIAS, connections
+
+    conn = connections[DEFAULT_DB_ALIAS]
+    try:
+        conn.ensure_connection()
+    except Exception:  # noqa: BLE001 - the check will connect (and report) as stock does
+        conn.close()
+
+
+def drop_dead_connections():
+    """Close connections opened ahead that died meanwhile (laptop sleep, database restart)."""
+    from django.db import connections
+
+    for conn in connections.all(initialized_only=True):
+        if conn.connection is not None and not conn.is_usable():
+            conn.close()
+
+
 def serve(
     prepared, sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None, saved=None, ahead_ms=None
 ):
     inherited, cmd = prepared
+    drop_dead_connections()
     if changes_fd is not None:
         listen(changes_fd)
     speedups.install_url_memo(os.getcwd())
