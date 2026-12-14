@@ -563,6 +563,8 @@ class Zygote:
 
     def why_not_warm(self, w):
         """Log why the reload can't use the warm server; None when it can."""
+        if w is None and self.learned_from is None and self.warm_failed is None:
+            return "first start"  # nothing to say: there never is one yet
         if w is None:
             why = "none set up yet" if self.warm_failed is None else f"its setup failed ({self.warm_failed})"
         elif w.files is None:
