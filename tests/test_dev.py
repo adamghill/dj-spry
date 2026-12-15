@@ -989,6 +989,26 @@ def test_partial_reimport_goes_cold_for_a_model_edit(partial_project):
         assert "re-imported" not in out and "shop/models.py changed since it was set up" in out
 
 
+def test_a_reimport_that_fails_where_a_cold_import_would_not_reloads_cold(partial_project):
+    # a module that can't be imported twice in one process (a registry that refuses a second
+    # registration): the re-import fails, a cold server imports it once and serves
+    project = partial_project
+    edit(
+        project / "shop/views.py",
+        "import os\n",
+        "import builtins\nimport os\n\n"
+        'if getattr(builtins, "_shop_views_imported", False):\n'
+        '    raise RuntimeError("shop.views imported twice in one process")\n'
+        "builtins._shop_views_imported = True\n",
+    )
+    with Server(project) as server:
+        wait_learned(server)
+        wait_warm(server)
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(server.port, "/", lambda s, b: b == "v2-h1")
+        assert "re-importing the changed modules failed (RuntimeError" in server.output()
+
+
 def test_a_failed_partial_reimport_reloads_cold(partial_project):
     project = partial_project
     with Server(project) as server:
