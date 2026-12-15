@@ -32,6 +32,7 @@ Exit code 4 (``state.EXIT_UNSUPPORTED``) passes on a server child's: give up.
 
 import argparse
 import atexit
+import contextlib
 import errno
 import gc
 import importlib
@@ -178,10 +179,8 @@ class Warm:
     def close(self):
         for fd in (self.go_w, self.changes_w, self.ready_r):
             if fd is not None:
-                try:
+                with contextlib.suppress(OSError):
                     os.close(fd)
-                except OSError:
-                    pass
         self.go_w = self.changes_w = self.ready_r = None
 
 
@@ -366,10 +365,8 @@ class Zygote:
             return
         os.close(self.child_w)
         self.child_w = None
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.kill(self.child, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
         self.draining[self.child] = time.monotonic() + DRAIN_TIMEOUT
         self.child = None
 
@@ -377,10 +374,8 @@ class Zygote:
         now = time.monotonic()
         for pid, deadline in list(self.draining.items()):
             if now >= deadline:
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
                 self.draining[pid] = now + 1
 
     def stop_all(self):
@@ -403,10 +398,8 @@ class Zygote:
         sys.stdout.flush()
         sys.stderr.flush()
         r, w = os.pipe()
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(os.path.join(self.state_dir, state.CHILD_ERROR))
-        except FileNotFoundError:
-            pass
         pid = os.fork()
         if pid == 0:  # pragma: no cover - runs in the child
             for fd in (self.ns.cmd_fd, w, self.req_r):
@@ -538,7 +531,7 @@ class Zygote:
             os._exit(0)
         sys.stdout.flush()
         sys.stderr.flush()
-        for fd, h in zip((1, 2), held):
+        for fd, h in zip((1, 2), held, strict=False):
             os.dup2(real[fd - 1], fd)
             os.close(real[fd - 1])
             h.seek(0)
@@ -569,10 +562,8 @@ class Zygote:
         self.warm = None
         self.stop_child()
         self.close_pending()
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(os.path.join(self.state_dir, state.CHILD_ERROR))
-        except FileNotFoundError:
-            pass
         try:
             os.write(w.go_w, f"{started} {saved or ''}\n".encode())
         except OSError:  # it died: start one cold
@@ -624,10 +615,8 @@ class Zygote:
         if w is None:
             return
         forget_warm(self.state_dir)
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.kill(w.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         w.close()
         self.draining[w.pid] = time.monotonic() + 1  # reaped with the old children
 
@@ -677,10 +666,8 @@ class Zygote:
             self.learn()
             self.spawn_warm()
         elif cmd == "changed" and self.child is not None:
-            try:
+            with contextlib.suppress(BlockingIOError, BrokenPipeError):
                 os.write(self.child_w, f"{rest}\n".encode())
-            except (BlockingIOError, BrokenPipeError):
-                pass
         elif cmd == "touched" and self.warm is not None:
             self.warm.touched.update(json.loads(rest))
         elif cmd == "exit":
@@ -759,10 +746,8 @@ def thread_owner(thread):
 
 
 def forget_warm(state_dir):
-    try:
+    with contextlib.suppress(FileNotFoundError):
         os.unlink(os.path.join(state_dir, state.WARM))
-    except FileNotFoundError:
-        pass
 
 
 def settings_threads_message(n, starts, settings_path, project_dir):
