@@ -2,6 +2,7 @@
 sync:
     uv venv --allow-existing
     uv pip install -e . --group dev
+    uvx prek install
 
 # Run the tests (~60-120 s: they start real servers). e.g. `just test -k warm`
 test *ARGS:
