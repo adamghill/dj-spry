@@ -5,6 +5,9 @@ framework/library imports and the listening socket, and each reload forks a *ser
 runs the project's real `runserver --noreload`. **The rule: behave like stock runserver**, only
 faster. Anything we can't prove safe to preload stays out of the zygote.
 
+Before proposing a new approach, check `docs/adr/` for rejected and deferred ideas: a Rust
+rewrite, lazy imports and overriding `runserver` have already been measured and turned down.
+
 ## Commands
 
 ```bash
