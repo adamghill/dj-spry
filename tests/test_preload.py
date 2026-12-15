@@ -196,6 +196,23 @@ def test_thread_counting_sees_live_threads_only():
     assert not preload.more_threads(base)  # a finished thread doesn't make a fork unsafe
 
 
+def test_thread_counting_sees_threads_python_does_not_track():
+    # stands in for a native thread (a C library's): threading never hears of it
+    import _thread
+    import threading
+    import time
+
+    base = preload.thread_counts()
+    done = threading.Event()
+    _thread.start_new_thread(done.wait, ())
+    try:
+        assert threading.active_count() == base[0]
+        assert preload.more_threads(base)
+    finally:
+        done.set()
+    time.sleep(0.2)
+
+
 def test_debuggers_are_never_preloaded():
     # a debugpy forked from the zygote crashes when the server calls debugpy.listen()
     roots = ("/venv/site-packages",)
@@ -209,11 +226,18 @@ def test_a_fork_has_one_os_thread():
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
-        os.write(w, str(preload.os_thread_count()).encode())
+        import _thread
+        import threading
+
+        before = preload.os_thread_count()
+        done = threading.Event()
+        _thread.start_new_thread(done.wait, ())  # Python's count can't see it: the OS's must
+        os.write(w, f"{before} {preload.os_thread_count()}".encode())
+        done.set()
         os._exit(0)
     os.close(w)
     os.waitpid(pid, 0)
-    assert os.read(r, 16) == b"1"
+    assert os.read(r, 16) == b"1 2"
 
 
 def test_a_thread_pool_that_finished_is_not_counted_as_a_thread():
