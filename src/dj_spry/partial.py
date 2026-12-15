@@ -14,6 +14,7 @@ raises makes the reload cold too (``state.EXIT_PARTIAL_FAILED``).
 """
 
 import ast
+import contextlib
 import importlib
 import os
 import sys
@@ -117,10 +118,8 @@ def reimport(names):
         # importing: it would be the old module.
         parent, _, child = name.rpartition(".")
         if old is not None and parent in sys.modules and getattr(sys.modules[parent], child, None) is old:
-            try:
+            with contextlib.suppress(AttributeError):
                 delattr(sys.modules[parent], child)
-            except AttributeError:
-                pass
     clear_url_caches()
     importlib.import_module(settings.ROOT_URLCONF)
     for name in names:
