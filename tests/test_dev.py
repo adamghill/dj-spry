@@ -786,6 +786,10 @@ def test_the_warm_server_serves_a_view_edit_but_not_after_a_file_it_read_changed
         assert server.output().count("setup done ahead") == 1
 
 
+def ppid(p):
+    return int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(p)]).strip())
+
+
 def test_attaching_debugpy_survives_reloads(tmp_path, monkeypatch):
     # the README's attach snippet: a debugpy forked from the zygote crashes in listen()
     pytest.importorskip("debugpy")
@@ -814,6 +818,28 @@ def test_attaching_debugpy_survives_reloads(tmp_path, monkeypatch):
             wait_for(server.port, "/", lambda s, b, new=new: b == new)
         assert not any(f.endswith(os.path.join("debugpy", "__init__.py")) for f in server.zygote()["pinned"])
         socket.create_connection(("127.0.0.1", debug_port), timeout=5).close()
+
+
+def test_the_zygote_never_sets_django_up(server, project):
+    # django.setup() would import the project's models and apps into the zygote
+    wait_learned(server)
+    shop = os.path.join(os.path.realpath(project), "shop", "")
+    assert [f for f in server.zygote()["pinned"] if f.startswith(shop)] == []
+
+
+def test_every_server_is_forked_from_the_zygote_never_from_a_warm_one(server, project):
+    # a warm server may have threads its ready() started: forking it would copy only one
+    wait_learned(server)
+    zygote = server.zygote()["pid"]
+    for old, new in (("v1", "v2"), ("v2", "v3")):
+        wait_warm(server)
+        warm = state.read_json(server.state_dir, state.WARM)["pid"]
+        assert ppid(warm) == zygote
+        edit(project / "shop/views.py", f'MESSAGE = "{old}"', f'MESSAGE = "{new}"')
+        wait_for(server.port, "/", lambda s, b, new=new: b == new)
+        serving = int(pid(server))
+        assert serving == warm  # the warm server itself serves
+        assert ppid(serving) == zygote
 
 
 def test_a_warm_server_holds_back_its_setup_output_until_it_serves(tmp_path):
