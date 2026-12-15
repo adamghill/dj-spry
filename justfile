@@ -17,13 +17,13 @@ bench *ARGS="--rounds 10":
 
 # Lint Python
 lint:
-    uvx ruff check src tests bench example
-    uvx ruff format --check src tests bench example
+    .venv/bin/ruff check src tests bench example
+    .venv/bin/ruff format --check src tests bench example
 
 # Format Python
 fmt:
-    uvx ruff format src tests bench example
-    uvx ruff check --fix src tests bench example
+    .venv/bin/ruff format src tests bench example
+    .venv/bin/ruff check --fix src tests bench example
 
 # Build the sdist and wheel into dist/
 build:
