@@ -196,6 +196,14 @@ def test_thread_counting_sees_live_threads_only():
     assert not preload.more_threads(base)  # a finished thread doesn't make a fork unsafe
 
 
+def test_debuggers_are_never_preloaded():
+    # a debugpy forked from the zygote crashes when the server calls debugpy.listen()
+    roots = ("/venv/site-packages",)
+    names = ["debugpy", "debugpy.server.api", "pydevd", "_pydevd_bundle.pydevd_comm", "django_browser_reload.views"]
+    report = [[n, f"/venv/site-packages/{n.replace('.', '/')}.py"] for n in names]
+    assert preload.candidates(report, roots, set(), preload.NEVER_PRELOAD) == []
+
+
 def test_a_fork_has_one_os_thread():
     preload.os_thread_count()  # initialized in the parent, as in the zygote
     r, w = os.pipe()

@@ -786,6 +786,36 @@ def test_the_warm_server_serves_a_view_edit_but_not_after_a_file_it_read_changed
         assert server.output().count("setup done ahead") == 1
 
 
+def test_attaching_debugpy_survives_reloads(tmp_path, monkeypatch):
+    # the README's attach snippet: a debugpy forked from the zygote crashes in listen()
+    pytest.importorskip("debugpy")
+    monkeypatch.setenv("DJ_SPRY_WARM", "0")  # as the README says: the warm server would hold the port
+    project = copy_example(tmp_path / "proj")
+    debug_port = free_port()
+    edit(
+        project / "shop/apps.py",
+        "        autoreload_started.connect(watch_extra_file)\n",
+        "        autoreload_started.connect(watch_extra_file)\n"
+        "        import os\n\n"
+        '        if os.environ.get("RUN_MAIN"):\n'
+        "            import time\n\n"
+        "            import debugpy\n\n"
+        "            for _ in range(50):  # the previous server may still hold the port\n"
+        "                try:\n"
+        f'                    debugpy.listen(("127.0.0.1", {debug_port}))\n'
+        "                    break\n"
+        "                except RuntimeError:\n"
+        "                    time.sleep(0.1)\n",
+    )
+    with Server(project) as server:
+        wait_learned(server)
+        for old, new in (("v1", "v2"), ("v2", "v3")):
+            edit(project / "shop/views.py", f'MESSAGE = "{old}"', f'MESSAGE = "{new}"')
+            wait_for(server.port, "/", lambda s, b, new=new: b == new)
+        assert not any(f.endswith(os.path.join("debugpy", "__init__.py")) for f in server.zygote()["pinned"])
+        socket.create_connection(("127.0.0.1", debug_port), timeout=5).close()
+
+
 def test_a_warm_server_holds_back_its_setup_output_until_it_serves(tmp_path):
     project = copy_example(tmp_path / "proj")
     apps = project / "shop/apps.py"

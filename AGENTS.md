@@ -51,7 +51,7 @@ never touches `~/.cache`.
   (a scheduler would run twice): the first time, it logs who started them (`tell_warm_threads`).
   Two setups in a row that fail the same way (ready() binds a port the serving server holds)
   turn it off for that zygote, said once.
-  `DJ_SPRY_WARM=0` turns it off.
+  `DJ_SPRY_WARM=0` turns it off: every reload is cold (the README's fix for debugpy).
 - **The zygote never runs an import that fails.** Candidates are imported in a throwaway fork
   first (`preload.probe`); only clean ones are imported in the zygote. Cached modules skip the
   probe, so a failure among them marks the module bad and restarts the zygote.
@@ -173,5 +173,7 @@ never touches `~/.cache`.
 - Hashing every changed path -> `test_only_files_that_could_reload_something_are_read` fails.
 - No `tell_warm_threads`, or telling every time -> `test_threads_ready_starts_in_a_warm_server_are_mentioned_once` fails.
 - Still setting up warm servers after two identical failures -> `test_a_warm_server_that_keeps_failing_the_same_way_is_given_up_quietly` fails.
+- Dropping debugpy from `NEVER_PRELOAD` -> `test_debuggers_are_never_preloaded` and
+  `test_attaching_debugpy_survives_reloads` fail; the latter also fails on `DJ_SPRY_WARM=0` crashing a reload.
 - SIG_DFL instead of SIG_IGN after the first SIGTERM is *not* caught reliably: the second
   SIGTERM (from the pipe closing) usually coalesces with the first.

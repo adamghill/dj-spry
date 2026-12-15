@@ -557,7 +557,7 @@ class Zygote:
         w = self.warm
         if w is not None:
             forget_warm(self.state_dir)
-        if WARM and self.why_not_warm(w):
+        if not WARM or self.why_not_warm(w):
             return False
         self.warm = None
         self.stop_child()
