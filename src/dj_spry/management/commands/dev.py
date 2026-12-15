@@ -48,7 +48,7 @@ class Command(BaseCommand):
         args += ["--argv0", argv[0], *own, "--", *rest]
         sys.stdout.flush()
         sys.stderr.flush()
-        os.execv(sys.executable, args)
+        os.execv(sys.executable, args)  # noqa: S606 - re-runs this interpreter with dj-spry's own args
 
 
 def run_stock(argv0, own, rest):
@@ -58,8 +58,8 @@ def run_stock(argv0, own, rest):
     leaves the server detached from the terminal. ``sys.argv`` says ``runserver``, so the
     reloader's server process runs the stock command too.
     """
-    print("dj-spry: os.fork() is not available here; running the stock runserver", file=sys.stderr)
+    print("dj-spry: os.fork() is not available here; running the stock runserver", file=sys.stderr)  # noqa: T201 - server output
     if own:
-        print(f"dj-spry: ignoring {' '.join(own)} (dj-spry options)", file=sys.stderr)
+        print(f"dj-spry: ignoring {' '.join(own)} (dj-spry options)", file=sys.stderr)  # noqa: T201 - server output
     sys.argv = [argv0, "runserver", *rest]
     ManagementUtility(sys.argv).execute()

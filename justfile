@@ -25,6 +25,13 @@ fmt:
     .venv/bin/ruff format src tests bench example
     .venv/bin/ruff check --fix src tests bench example
 
+# Type-check the package code with ty (tests are left out: Django's dynamic attributes)
+type *ARGS="src":
+    .venv/bin/ty check {{ ARGS }}
+
+# Lint, type-check and test: run before you commit
+check: lint type test
+
 # Build the sdist and wheel into dist/
 build:
     rm -rf dist && uv build

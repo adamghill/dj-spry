@@ -26,7 +26,7 @@ def dirs(tmp_path, monkeypatch):
 def failure(name):
     try:
         importlib.import_module(name)
-    except BaseException as e:  # noqa: BLE001
+    except BaseException as e:
         return e
     raise AssertionError(f"{name} imported")
 

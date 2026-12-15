@@ -288,7 +288,7 @@ def unsupported(cmd):
         return
     module = type(cmd).__module__
     app = module.removesuffix(".management.commands.runserver")
-    print(
+    print(  # noqa: T201 - server output
         f"dj-spry: the runserver command from {app!r} uses its own server "
         f"({getattr(server_cls, '__module__', '?')}.{getattr(server_cls, '__qualname__', server_cls)}), "
         "which dj-spry doesn't support.\n"
@@ -377,7 +377,7 @@ def serve(
         took = (time.time() - (saved or started)) * 1000
         since = "the save" if saved else "starting"
         ahead = f" (setup done ahead, {ahead_ms:.0f} ms)" if ahead_ms is not None else ""
-        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after {since}{ahead}", flush=True)
+        print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after {since}{ahead}", flush=True)  # noqa: T201 - server output
 
     cmd.on_bind = on_bind
     cmd.run_from_argv([sys.argv[0], "runserver", *runserver_args, "--noreload"])

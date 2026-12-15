@@ -48,6 +48,7 @@ dev = [
     "django-ninja",
     "debugpy",
     "ruff>=0.17",
+    "ty",
     "nox",
 ]
 
@@ -64,5 +65,36 @@ testpaths = ["tests"]
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["E501"]
+# The shared rule set (dj-presto's docs/conventions.md). Keep it the same in every library.
+select = [
+    "E", "F", "W", "I", "UP", "B", "SIM", "C4", "PIE", "FURB", "PERF", "RUF",
+    "A",    # shadowing builtins
+    "BLE",  # `except Exception` needs `# noqa: BLE001 - <why>`
+    "ERA",  # commented-out code
+    "PT",   # pytest
+    "S",    # security: review each hit, `# noqa: Sxxx - <why>` if intended
+    "T20",  # print()
+    "PLE", "PLW", "PLR5501",
+]
+ignore = [
+    "E501",     # the formatter decides line length
+    "PLW0603",  # install state and kill switches are module globals on purpose
+    "RUF005",   # `a + [b]` vs `[*a, b]`: style only
+    "RUF012",   # Django declares class-level lists and dicts (Meta, settings-like classes)
+    "PT006",    # parametrize names as a string: style only
+    "PT018",    # one assert per condition: style only
+    "S101",     # assert
+    "FURB157",  # Decimal("1") vs Decimal(1): string forms keep Decimal("1") / Decimal("1.0") side by side
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E402", "S", "T20", "BLE001", "PLW", "PERF"]
+"bench/**" = ["S", "T20", "BLE001", "PLW"]
+"example/**" = ["S", "T20"]
+
+[tool.ty.src]
+# Package code only: tests lean on Django's dynamic attributes, which ty can't see.
+include = ["src"]
+
+[tool.ty.environment]
+python = ".venv"

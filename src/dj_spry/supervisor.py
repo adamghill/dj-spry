@@ -54,7 +54,7 @@ IGNORED_DIRS = {
 
 
 def log(msg):
-    print(f"dj-spry: {msg}", file=sys.stderr, flush=True)
+    print(f"dj-spry: {msg}", file=sys.stderr, flush=True)  # noqa: T201 - server output
 
 
 def glob_match(rel, pattern):
@@ -427,12 +427,15 @@ class Supervisor:
             # thread is alive when it forks, which is what matters; the child takes the
             # variable out again, so its own subprocesses keep the default.
             env = {**os.environ, "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES", OBJC_ADDED: "1"}
-        self.zygote = subprocess.Popen([*args, "--", *self.runserver_args], pass_fds=fds, cwd=self.project_dir, env=env)
+        self.zygote = subprocess.Popen(  # noqa: S603 - this interpreter, dj-spry's own args
+            [*args, "--", *self.runserver_args], pass_fds=fds, cwd=self.project_dir, env=env
+        )
         os.close(r)
         self.cmd_w = w
         self.started_zygote_at = time.time()
 
     def send(self, line):
+        assert self.cmd_w is not None  # restart_zygote() starts one right after stopping one
         with contextlib.suppress(OSError):  # housekeeping notices the dead zygote
             os.write(self.cmd_w, f"{line}\n".encode())
 
@@ -440,6 +443,7 @@ class Supervisor:
         if self.zygote is None:
             return
         self.send("exit")
+        assert self.cmd_w is not None  # set with self.zygote
         os.close(self.cmd_w)
         try:
             self.zygote.wait(5)
@@ -478,6 +482,7 @@ class Supervisor:
         return [*outside, *(f for f in watched if not f.startswith(self.project_dir + os.sep))]
 
     def housekeeping(self):
+        assert self.zygote is not None and self.cmd_w is not None  # run() starts it first
         code = self.zygote.poll()
         if code is not None:
             if code == 3:
@@ -609,7 +614,7 @@ def main(argv=None):
     if not hasattr(os, "fork"):
         log("os.fork() is not available here; running the stock runserver")
         code = "from django.core.management import execute_from_command_line as e; import sys; e(sys.argv)"
-        raise SystemExit(subprocess.call([sys.executable, "-c", code, "runserver", *args], cwd=project_dir))
+        raise SystemExit(subprocess.call([sys.executable, "-c", code, "runserver", *args], cwd=project_dir))  # noqa: S603 - this interpreter
     from dj_spry.zygote import bind, listen_address
 
     addr, port, ipv6, pythonpath = listen_address(args)

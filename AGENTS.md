@@ -16,6 +16,8 @@ just test      # ~90s, starts real servers; bytecode on (env -u PYTHONDONTWRITEB
 just matrix    # the CI matrix (python x django) via nox + uv
 just bench     # reload latency vs stock
 just lint      # ruff check + format --check; `just fmt` fixes
+just type      # ty on src/ (tests are left out)
+just check     # lint + type + test: run before you commit
 cd example && ../.venv/bin/python manage.py dev            # try it by hand
 ```
 

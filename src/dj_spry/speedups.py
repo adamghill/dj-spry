@@ -36,11 +36,13 @@ def cache_path(project_dir, name):
     In ``.dj_spry_cache/`` in the project; in ``~/.cache/dj-spry/`` (``$XDG_CACHE_HOME``)
     if the project directory isn't writable.
     """
-    exe = hashlib.sha1(sys.executable.encode()).hexdigest()[:16]
+    exe = hashlib.sha1(sys.executable.encode(), usedforsecurity=False).hexdigest()[:16]
     if os.access(project_dir, os.W_OK):
         return os.path.join(project_dir, CACHE_DIR, f"{exe}{name}")
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    key = hashlib.sha1(f"{os.path.realpath(project_dir)}|{sys.executable}".encode()).hexdigest()[:16]
+    key = hashlib.sha1(f"{os.path.realpath(project_dir)}|{sys.executable}".encode(), usedforsecurity=False).hexdigest()[
+        :16
+    ]
     return os.path.join(base, "dj-spry", f"{key}{name}")
 
 
@@ -124,8 +126,8 @@ def install_url_memo(project_dir):
     from django.utils import regex_helper
 
     url_memo = UrlMemo(cache_path(project_dir, "-urls.json"), regex_helper.normalize, django.__version__)
-    regex_helper.normalize = url_memo
-    resolvers.normalize = url_memo  # resolvers imported the name
+    regex_helper.normalize = url_memo  # ty: ignore[invalid-assignment] - a monkeypatch
+    resolvers.normalize = url_memo  # ty: ignore[invalid-assignment] - resolvers imported the name
     return url_memo
 
 
@@ -143,7 +145,7 @@ def migration_key():
     from django.db.migrations.loader import MigrationLoader
     from django.db.migrations.recorder import MigrationRecorder
 
-    h = hashlib.sha1()
+    h = hashlib.sha1(usedforsecurity=False)
     db = settings.DATABASES.get(DEFAULT_DB_ALIAS, {})
     parts = [
         django.__version__,
@@ -161,7 +163,8 @@ def migration_key():
             spec = importlib.util.find_spec(module)
         except (ImportError, ValueError):
             spec = None
-        for d in (spec and spec.submodule_search_locations) or []:
+        locations = spec.submodule_search_locations if spec is not None else None
+        for d in locations or []:
             try:
                 entries = sorted(os.scandir(d), key=lambda e: e.name)
             except OSError:
@@ -175,7 +178,7 @@ def migration_key():
     table = connection.ops.quote_name(MigrationRecorder.Migration._meta.db_table)
     try:
         with connection.cursor() as cursor:
-            cursor.execute(f"SELECT app, name FROM {table} ORDER BY id")
+            cursor.execute(f"SELECT app, name FROM {table} ORDER BY id")  # noqa: S608 - Django's own table, quoted
             for app, name in cursor.fetchall():
                 h.update(f"{app}.{name}\n".encode())
     except Exception:  # noqa: BLE001 - no table yet, no database: let the stock check decide

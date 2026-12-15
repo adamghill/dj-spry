@@ -453,7 +453,7 @@ def environment():
             parts.append(f"{root}:{os.stat(root).st_mtime_ns}")
         except OSError:
             parts.append(root)
-    return hashlib.sha1("|".join(parts).encode()).hexdigest()
+    return hashlib.sha1("|".join(parts).encode(), usedforsecurity=False).hexdigest()
 
 
 class Cache:

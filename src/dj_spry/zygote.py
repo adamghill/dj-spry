@@ -56,7 +56,7 @@ DRAIN_TIMEOUT = 5  # seconds an old child may take to finish its requests (it st
 
 
 def log(msg):
-    print(f"dj-spry: {msg}", file=sys.stderr, flush=True)
+    print(f"dj-spry: {msg}", file=sys.stderr, flush=True)  # noqa: T201 - server output
 
 
 def parse_args(argv):
@@ -133,6 +133,7 @@ class Warm:
 
     def read_ready(self):
         """Read its report; True once it is complete (it closes the pipe after writing)."""
+        assert self.ready_r is not None  # only called while ready_r is in the select() set
         try:
             data = os.read(self.ready_r, 65536)
         except BlockingIOError:
@@ -363,6 +364,7 @@ class Zygote:
         """Ask the serving child to stop; it finishes its requests while the next one starts."""
         if self.child is None:
             return
+        assert self.child_w is not None  # set with self.child
         os.close(self.child_w)
         self.child_w = None
         with contextlib.suppress(ProcessLookupError):
@@ -426,7 +428,7 @@ class Zygote:
         except SystemExit as e:
             code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
             if not isinstance(e.code, int) and e.code is not None:
-                print(e.code, file=sys.stderr)
+                print(e.code, file=sys.stderr)  # noqa: T201 - what SystemExit would print
         except KeyboardInterrupt:
             code = 0
         except BaseException:  # noqa: BLE001 - report anything the server child raises
@@ -559,6 +561,9 @@ class Zygote:
             forget_warm(self.state_dir)
         if not WARM or self.why_not_warm(w):
             return False
+        assert (
+            w is not None and w.go_w is not None and w.changes_w is not None
+        )  # why_not_warm() gives a reason for None
         self.warm = None
         self.stop_child()
         self.close_pending()
@@ -666,6 +671,7 @@ class Zygote:
             self.learn()
             self.spawn_warm()
         elif cmd == "changed" and self.child is not None:
+            assert self.child_w is not None  # set with self.child
             with contextlib.suppress(BlockingIOError, BrokenPipeError):
                 os.write(self.child_w, f"{rest}\n".encode())
         elif cmd == "touched" and self.warm is not None:
