@@ -949,3 +949,73 @@ def test_files_the_warm_server_did_not_find_only_count_once_they_appear(tmp_path
         wait_for(server.port, "/", lambda s, b: b == "v3 found")
         assert pid(server) != str(warm)
         assert "optional.txt changed since it was set up" in server.output()
+
+
+@pytest.fixture
+def partial_project(tmp_path, monkeypatch):
+    monkeypatch.setenv("DJ_SPRY_PARTIAL", "1")
+    project = copy_example(tmp_path / "proj")
+    # views.py takes a value from a helper module: editing the helper must re-import views too
+    (project / "shop/helpers.py").write_text('SUFFIX = "-h1"\n')
+    edit(project / "shop/views.py", "import os\n", "import os\n\nfrom shop.helpers import SUFFIX\n")
+    edit(project / "shop/views.py", "return HttpResponse(MESSAGE)", "return HttpResponse(MESSAGE + SUFFIX)")
+    return project
+
+
+def test_partial_reimport_serves_edits_to_modules_imported_after_setup(partial_project):
+    project = partial_project
+    with Server(project) as server:
+        assert get(server.port, "/") == (200, "v1-h1")
+        wait_learned(server)
+        wait_warm(server)
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(server.port, "/", lambda s, b: b == "v2-h1")
+        assert "re-imported" in server.output()
+        wait_warm(server)
+        (project / "shop/helpers.py").write_text('SUFFIX = "-h2"\n')  # views imports it: both again
+        wait_for(server.port, "/", lambda s, b: b == "v2-h2")
+        assert server.output().count("re-imported") == 2
+
+
+def test_partial_reimport_goes_cold_for_a_model_edit(partial_project):
+    project = partial_project
+    with Server(project) as server:
+        wait_learned(server)
+        wait_warm(server)
+        before = pid(server)
+        edit(project / "shop/models.py", "max_length=100", "max_length=101")
+        wait_for(server.port, "/", lambda s, b: b == "v1-h1" and pid(server) != before)
+        out = server.output()
+        assert "re-imported" not in out and "shop/models.py changed since it was set up" in out
+
+
+def test_a_reimport_that_fails_where_a_cold_import_would_not_reloads_cold(partial_project):
+    # a module that can't be imported twice in one process (a registry that refuses a second
+    # registration): the re-import fails, a cold server imports it once and serves
+    project = partial_project
+    edit(
+        project / "shop/views.py",
+        "import os\n",
+        "import builtins\nimport os\n\n"
+        'if getattr(builtins, "_shop_views_imported", False):\n'
+        '    raise RuntimeError("shop.views imported twice in one process")\n'
+        "builtins._shop_views_imported = True\n",
+    )
+    with Server(project) as server:
+        wait_learned(server)
+        wait_warm(server)
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
+        wait_for(server.port, "/", lambda s, b: b == "v2-h1")
+        assert "re-importing the changed modules failed (RuntimeError" in server.output()
+
+
+def test_a_failed_partial_reimport_reloads_cold(partial_project):
+    project = partial_project
+    with Server(project) as server:
+        wait_learned(server)
+        wait_warm(server)
+        edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v1" +')
+        wait_for(server.port, "/", lambda s, b: s == 503)
+        assert "re-importing the changed modules failed (SyntaxError" in server.output()
+        edit(project / "shop/views.py", 'MESSAGE = "v1" +', 'MESSAGE = "v3"')
+        wait_for(server.port, "/", lambda s, b: b == "v3-h1")

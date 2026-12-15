@@ -352,7 +352,16 @@ def drop_dead_connections():
 
 
 def serve(
-    prepared, sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None, saved=None, ahead_ms=None
+    prepared,
+    sock_fd,
+    runserver_args,
+    state_dir,
+    started,
+    changes_fd=None,
+    request_fd=None,
+    saved=None,
+    ahead_ms=None,
+    reimported=None,
 ):
     inherited, cmd = prepared
     drop_dead_connections()
@@ -377,6 +386,10 @@ def serve(
         took = (time.time() - (saved or started)) * 1000
         since = "the save" if saved else "starting"
         ahead = f" (setup done ahead, {ahead_ms:.0f} ms)" if ahead_ms is not None else ""
+        if reimported:
+            ahead = (
+                f" (setup done ahead, {ahead_ms:.0f} ms; re-imported {reimported[0]} modules in {reimported[1]:.0f} ms)"
+            )
         print(f"dj-spry: serving (pid {os.getpid()}), ready {took:.0f} ms after {since}{ahead}", flush=True)
 
     cmd.on_bind = on_bind

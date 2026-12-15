@@ -48,10 +48,11 @@ import threading
 import time
 import traceback
 
-from dj_spry import preload, state
+from dj_spry import partial, preload, state
 
 RESTART_ME = 3
 WARM = os.environ.get("DJ_SPRY_WARM", "1") != "0"
+PARTIAL = WARM and os.environ.get("DJ_SPRY_PARTIAL") == "1"  # experimental: see partial.py
 DRAIN_TIMEOUT = 5  # seconds an old child may take to finish its requests (it stops itself sooner)
 
 
@@ -129,6 +130,9 @@ class Warm:
         self.ok = False
         self.error = None
         self.threads = []  # who started the threads its ready() methods left running
+        self.late = {}  # path -> name: project modules first imported after django.setup()
+        self.importers = {}  # name -> project modules that import it
+        self.urlconfs = []  # late modules defining urlpatterns
         self.touched = set()  # files the supervisor saw change since the fork; "*": too many to list
 
     def read_ready(self):
@@ -152,6 +156,9 @@ class Warm:
         self.ready_ms = report.get("ms")
         self.error = report.get("error")
         self.threads = report.get("threads", [])
+        self.late = report.get("late", {})
+        self.importers = report.get("importers", {})
+        self.urlconfs = report.get("urlconfs", [])
         return True
 
     def stale(self):
@@ -202,6 +209,7 @@ class Zygote:
         self.warm = None  # Warm: the next server, set up ahead of the change
         self.warm_failed = None  # why the last one's setup failed
         self.warm_off = False  # two in a row failed the same way: none for this zygote
+        self.last_fork = (None, None)  # (started, saved) of the last reload a warm server took
         self.draining = {}  # pid -> deadline: old children finishing their requests
         self.pending = {}  # socket -> deadline: connections accepted while no child serves
         self.last_exit = None
@@ -387,10 +395,10 @@ class Zygote:
             if self.draining:
                 time.sleep(0.005)
 
-    def fork_child(self, started, saved=None):
+    def fork_child(self, started, saved=None, cold=False):
         """``started``: when the change was noticed. ``saved``: when the file was saved, for the
         "ready N ms after the save" line."""
-        if self.use_warm(started, saved):
+        if not cold and self.use_warm(started, saved):
             return
         self.discard_warm()
         self.stop_child()
@@ -492,6 +500,14 @@ class Zygote:
             prepared, ok = child.prepare(), True
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a cold server will hit it again and show it
             prepared, ok, error = None, False, f"{type(e).__name__}: {e}"
+        after_setup = set(sys.modules)
+        ahead = False
+        if ok and PARTIAL:
+            try:
+                partial.import_ahead()
+                ahead = True
+            except Exception:  # noqa: BLE001 - broken now: the server will show it when it runs them
+                ahead = False
         recording[0] = False
         if ok:  # after recording: a database file isn't project code
             child.connect_ahead()
@@ -514,6 +530,12 @@ class Zygote:
         missing = sorted(f for f in project if not os.path.exists(f))
         setup_ms = (time.perf_counter() - t) * 1000
         threads = sorted({thread_owner(t) for t in threading.enumerate() if t not in before})
+        late, importers, urlconfs = {}, {}, []
+        if ahead:
+            mods = partial.project_modules(self.ns.project_dir, outside)
+            late = {f: n for n, f in mods.items() if n not in after_setup}
+            importers = partial.importers(mods)
+            urlconfs = partial.urlconfs(late.values())
         report = {
             "ok": ok,
             "files": sorted(project - set(missing)),
@@ -521,6 +543,9 @@ class Zygote:
             "ms": setup_ms,
             "error": error,
             "threads": threads,
+            "late": late,
+            "importers": importers,
+            "urlconfs": urlconfs,
         }
         with os.fdopen(ready_w, "wb") as f:
             f.write(json.dumps(report).encode())
@@ -539,7 +564,20 @@ class Zygote:
             if data:
                 os.write(fd, data)
             h.close()
-        times = [float(x) for x in line.split()]
+        timing, _, names = line.decode().partition("\t")
+        names = json.loads(names) if names.strip() else []
+        if names:
+            t = time.perf_counter()
+            try:
+                partial.reimport(names)
+            except BaseException as e:  # noqa: BLE001 - anything: start a cold server instead
+                print(f"dj-spry: re-importing the changed modules failed ({type(e).__name__}: {e})", file=sys.stderr)
+                sys.stderr.flush()
+                os._exit(state.EXIT_PARTIAL_FAILED)
+            reimported = (len(names), (time.perf_counter() - t) * 1000)
+        else:
+            reimported = None
+        times = [float(x) for x in timing.split()]
         child.serve(
             prepared,
             self.sock.fileno(),
@@ -550,6 +588,7 @@ class Zygote:
             self.req_w,
             saved=times[1] if len(times) > 1 else None,
             ahead_ms=setup_ms,
+            reimported=reimported,
         )
 
     def use_warm(self, started, saved):
@@ -557,15 +596,21 @@ class Zygote:
         w = self.warm
         if w is not None:
             forget_warm(self.state_dir)
-        if not WARM or self.why_not_warm(w):
+        names = None
+        if PARTIAL and not self.warm_off and w is not None and w.ok and w.files is not None:
+            stale = w.stale()
+            if stale:  # only modules imported after setup changed: import those again
+                names = partial.closure(stale, w.late, w.importers, w.urlconfs)
+        if not names and (not WARM or self.why_not_warm(w)):
             return False
+        self.last_fork = (started, saved)
         self.warm = None
         self.stop_child()
         self.close_pending()
         with contextlib.suppress(FileNotFoundError):
             os.unlink(os.path.join(self.state_dir, state.CHILD_ERROR))
         try:
-            os.write(w.go_w, f"{started} {saved or ''}\n".encode())
+            os.write(w.go_w, f"{started} {saved or ''}\t{json.dumps(names) if names else ''}\n".encode())
         except OSError:  # it died: start one cold
             w.close()
             self.draining[w.pid] = time.monotonic()
@@ -694,6 +739,9 @@ class Zygote:
                 if self.reap():
                     if self.last_exit == state.EXIT_UNSUPPORTED:
                         raise SystemExit(state.EXIT_UNSUPPORTED)
+                    if self.last_exit == state.EXIT_PARTIAL_FAILED:
+                        self.fork_child(*self.last_fork, cold=True)
+                        continue
                     log(f"server process exited (code {self.last_exit}); waiting for a change")
                 self.kill_stragglers()
                 self.close_pending(expired_only=True)

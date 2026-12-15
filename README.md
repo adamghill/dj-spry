@@ -52,6 +52,7 @@ Environment variables can also be used to configure dj-spry:
 | variable | setting | description |
 |---|---|---|
 | `DJ_SPRY_WARM` | `0`/`1` | Set up the next server ahead (settings, apps, models, `ready()`, a database connection) while the current one serves. On by default; `0` turns it off. |
+| `DJ_SPRY_PARTIAL` | `0`/`1` | Experimental, off by default. The server set up ahead also imports the URLconf; a change to views, APIs or forms re-imports only those modules and the ones that import them. Models, `admin.py` and `apps.py` changes reload in full. |
 
 ## Features
 
