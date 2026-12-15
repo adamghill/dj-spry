@@ -2,8 +2,6 @@
 
 import sys
 
-__version__ = "0.1.0"
-
 
 def interpreter_flags():
     """This interpreter's flags, for a Python process dj-spry starts, as stock's reloader
