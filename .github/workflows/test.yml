@@ -36,7 +36,10 @@ jobs:
       - name: Install package + Django
         run: uv pip install -e . --group dev "${{ matrix.django }}"
       - name: Run tests
-        run: python -m pytest -q
+        # A hung test dumps every thread's traceback after 3 minutes instead of a silent timeout
+        run: python -m pytest -v -o faulthandler_timeout=180
+        env:
+          PYTHONUNBUFFERED: "1"
 
   lint:
     if: github.event_name == 'push' || !github.event.pull_request.draft
