@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+import django
 import pytest
 from harness import Server, copy_example, edit, free_port, get, wait_for
 
@@ -58,7 +59,7 @@ def test_serves_the_project(server):
     assert get(server.port, "/") == (200, "v1")
     assert get(server.port, "/drf/")[0] == 200
     assert get(server.port, "/api/ping")[1] == '{"pong": true}'
-    assert "Starting WSGI development server" in server.output()  # stock runserver ran
+    assert "development server at http://" in server.output()  # stock runserver ran (6.1 adds "WSGI")
 
 
 def test_runserver_output_and_env_match_stock(server, project):
@@ -602,7 +603,16 @@ def test_settings_that_start_a_thread_keep_their_readers_out_until_they_change(p
         wait_learned(s)
 
 
-@pytest.mark.parametrize("mode", ["stock", "manage.py dev"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        pytest.param(
+            "stock",
+            marks=pytest.mark.skipif(django.VERSION < (6, 0), reason="stock's reloader passes -u on from Django 6.0"),
+        ),
+        "manage.py dev",
+    ],
+)
 def test_python_u_makes_a_print_in_a_view_show_at_once(project, mode):
     # `python -u manage.py runserver` behind a pipe (concurrently, honcho, a log file): a
     # print() reaches it at once. The processes dj-spry starts must keep the flag.
