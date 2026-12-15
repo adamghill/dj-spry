@@ -8,12 +8,16 @@ faster. Anything we can't prove safe to preload stays out of the zygote.
 ## Commands
 
 ```bash
-uv venv && uv pip install -e . "django==6.1.*" pytest watchfiles django-watchfiles django-browser-reload djangorestframework django-ninja ruff
-env -u PYTHONDONTWRITEBYTECODE .venv/bin/python -m pytest -q   # ~60s, starts real servers
-.venv/bin/python bench/reload.py --rounds 10                     # reload latency vs stock
-.venv/bin/ruff check src tests bench example && .venv/bin/ruff format src tests bench example
+just sync      # .venv with the dev group (latest Django)
+just test      # ~90s, starts real servers; bytecode on (env -u PYTHONDONTWRITEBYTECODE)
+just matrix    # the CI matrix (python x django) via nox + uv
+just bench     # reload latency vs stock
+just lint      # ruff check + format --check; `just fmt` fixes
 cd example && ../.venv/bin/python manage.py dev            # try it by hand
 ```
+
+Release: bump `version` in `pyproject.toml` and `__init__.py`, then push a `vX.Y.Z` tag;
+`.github/workflows/release.yml` publishes to PyPI with trusted publishing.
 
 Tests copy `example/` to a temp dir and edit files there; never edit `example/` from a test.
 The cache goes in the copy's `.dj_spry_cache/`; they also set `XDG_CACHE_HOME` so the fallback

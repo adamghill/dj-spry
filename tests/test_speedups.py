@@ -87,6 +87,7 @@ def test_cache_goes_in_the_project(tmp_path):
     assert (tmp_path / CACHE_DIR / "CACHEDIR.TAG").exists()
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes to read-only dirs")
 def test_cache_falls_back_to_the_home_cache_when_the_project_is_read_only(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "home-cache"))
     project = tmp_path / "proj"
