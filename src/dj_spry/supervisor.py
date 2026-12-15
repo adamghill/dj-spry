@@ -11,6 +11,7 @@ The supervisor may use threads (watchfiles does); the zygote may not.
 """
 
 import argparse
+import contextlib
 import fnmatch
 import glob
 import hashlib
@@ -129,10 +130,8 @@ def drop_bytecode(path):
         return
     head = os.path.join(os.path.dirname(cached), os.path.basename(cached).split(".", 1)[0])
     for f in glob.glob(f"{glob.escape(head)}.{sys.implementation.cache_tag}*.pyc"):
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(f)
-        except OSError:
-            pass
 
 
 _UNSEEN = object()
@@ -214,10 +213,8 @@ def saved_at(paths, noticed):
     that kept an old mtime, a clock skew)."""
     times = []
     for p in paths:
-        try:
+        with contextlib.suppress(OSError):
             times.append(os.stat(p).st_mtime)
-        except OSError:
-            pass
     newest = max(times, default=noticed)
     return newest if noticed - 5 < newest <= noticed else noticed
 
@@ -318,7 +315,10 @@ class Watcher:
                 changed = {os.path.realpath(p) for _, p in changes}
                 yield changed | self._stat(self.external_files()) | self._stat(self.extra_polled)
         else:
-            polled = lambda: [*self._project_files(), *self._extra_files(), *self._editable_files()]
+
+            def polled():
+                return [*self._project_files(), *self._extra_files(), *self._editable_files()]
+
             self._stat(polled())
             while True:
                 time.sleep(0.5)
@@ -433,10 +433,8 @@ class Supervisor:
         self.started_zygote_at = time.time()
 
     def send(self, line):
-        try:
+        with contextlib.suppress(OSError):  # housekeeping notices the dead zygote
             os.write(self.cmd_w, f"{line}\n".encode())
-        except (BrokenPipeError, OSError):
-            pass  # housekeeping notices the dead zygote
 
     def stop_zygote(self):
         if self.zygote is None:
@@ -454,10 +452,8 @@ class Supervisor:
         """``fresh``: a pinned file changed, so modules kept out because of it get another try."""
         self.stop_zygote()
         for name in (state.ZYGOTE, state.CHILD_PID, *([state.SESSION] if fresh else [])):
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 os.unlink(os.path.join(self.state_dir, name))
-            except FileNotFoundError:
-                pass
         self.start_zygote()
         self.send(f"fork {ts} {saved}" if saved else f"fork {ts}")
 

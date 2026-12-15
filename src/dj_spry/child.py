@@ -8,6 +8,7 @@ on SIGTERM (the next child is starting) it stops accepting and finishes the requ
 in progress, where stock would drop them.
 """
 
+import contextlib
 import json
 import os
 import signal
@@ -174,10 +175,8 @@ def inherited_server_cls(base, fd, state_dir=None):
 
         def serve_forever(self, poll_interval=0.5):
             signal.signal(signal.SIGTERM, self._on_sigterm)
-            try:
+            with contextlib.suppress(_Stop):
                 super().serve_forever(poll_interval)
-            except _Stop:
-                pass
             if self._stopping:
                 with self._idle:
                     self._idle.wait_for(lambda: not self._busy, DRAIN_SECONDS)

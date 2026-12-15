@@ -1,5 +1,6 @@
 """Start a dev server (dj-spry or stock runserver) on a copy of the example project."""
 
+import contextlib
 import http.client
 import os
 import shutil
@@ -124,10 +125,8 @@ class Server:
             except ProcessLookupError:
                 pass
         # the server child (stock) or zygote may outlive the leader briefly
-        try:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(self.proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
         self.log.close()
 
     def __enter__(self):

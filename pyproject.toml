@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,27 +8,61 @@ version = "0.1.0"
 description = "Django dev server that forks each reload from a process with the framework already imported"
 readme = "README.md"
 requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Adam Hill" }]
 dependencies = ["django>=5.2", "watchfiles>=1.0"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Framework :: Django",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+
+[project.urls]
+Homepage = "https://github.com/adamghill/dj-spry"
+Source = "https://github.com/adamghill/dj-spry"
+Issues = "https://github.com/adamghill/dj-spry/issues"
 
 [project.scripts]
 dj-spry = "dj_spry.supervisor:main"
 
+# Development tools are a PEP 735 dependency group, not an extra: they never show up in the
+# published package's metadata, and `uv run` / `uv sync` install them by default.
 [dependency-groups]
 dev = [
     "pytest",
-    "watchfiles>=1.0",
     "django-watchfiles",
     "django-browser-reload",
     "djangorestframework",
     "django-ninja",
+    "debugpy",
     "ruff",
+    "nox",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/dj_spry"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "example", "README.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
