@@ -1,13 +1,24 @@
-# dj-spry
+<h1 align="center">dj-spry</h1>
+<p align="center"><em>Snappy reloads for the Django development server to stop waiting around.</em> 🏃</p>
 
-A Django development server that reloads in a fraction of the time compared to `runserver`.
+A Django development server that reloads in a fraction of the time compared to stock Django `runserver`.
+
+[Requisite xkcd comic](https://xkcd.com/303/)
+
+![Compiling](https://imgs.xkcd.com/comics/compiling.png)
+
+Note: this library was made with the help of AI/LLMs, although I wouldn't call it vibe-coded. In any event, if that offends your sensibilities, feel free to not use it. 😎
 
 ## How?
 
-- Each reload is forked from a process that has already imported Django and installed libraries, so only your custom project code is re-loaded.
-- Once a server is up, the libraries it imported are preloaded for the next reload, in the preloader process: the server is already serving.
-- The next server is also set up ahead (settings, apps, models, every `ready()`, a database connection) in a separate process, so a view edit only waits for the system checks and your URLs and views.
+- Each reload is forked from a process that has already imported Django and installed libraries, only re-loading your custom project's code.
+- The next server is also set up ahead (settings, apps, models, every `ready()`, a database connection) in a separate process, so most code changes only wait for the bare minimum.
 
+```bash
+uv add dj-spry
+```
+
+OR
 
 ```bash
 pip install dj-spry
@@ -22,11 +33,13 @@ INSTALLED_APPS = [
 ]
 ```
 
+Then, instead of `python manage.py runserver`, use:
+
 ```bash
 python manage.py dev  # takes the same arguments as runserver
 ```
 
-`dev` has its own options too:
+## Additional Options
 
 | option | description |
 |---|---|
@@ -34,19 +47,24 @@ python manage.py dev  # takes the same arguments as runserver
 | `--exclude MODULE` | never preload this module or its submodules |
 | `--no-preload` | fork from a bare interpreter without preloading any modules |
 
+Environment variables can also be used to configure dj-spry:
+
+| variable | setting | description |
+|---|---|---|
+| `DJ_SPRY_WARM` | `0`/`1` | Set up the next server ahead (settings, apps, models, `ready()`, a database connection) while the current one serves. On by default; `0` turns it off. |
+
 ## Features
 
 * **No connection refused during reloads:** the supervisor binds the socket once and every fork inherits it.
 * **No dropped requests during reloads:** old forks finish in-progress requests while new ones start.
 * **No reload for a save that changes nothing:** `dj-spry` keeps a hash of each file's contents in memory and skips saves with no changes.
-* **Installing packages works as expected:** any install, upgrade or uninstall starts a fresh preloader once site-packages has stopped changing.
-* **No stale bytecode:** prevent two same-size edits within a second from running old .pyc files.
-* **Cached reversed URLs:** Django turns every URL regex into reverse-lookup templates; with many `ModelAdmin`s that is thousands of patterns. `dj-spry` memoizes them for use by the next fork.
-* **Unapplied-migrations check is skipped when possible:** it is skipped when nothing it depends on changed since a check that found nothing: migration files (names, sizes, mtimes), the rows in `django_migrations`, and the default database, `INSTALLED_APPS`, `AUTH_USER_MODEL` and `MIGRATION_MODULES` settings.
-* **Code outside the project:** editable installs and code on `PYTHONPATH` reload like project code.
-* **Environment files:** `.env` and `.env.*` files in the project start a new preloader (settings may read them) when they change.
+* **No stale bytecode:** prevent running old .pyc files.
+* **Cached reversed URLs:** Django turns every URL regex into reverse-lookup templates; `dj-spry` memoizes them for use by the next fork.
+* **Unapplied-migrations check is skipped when possible:** skip unless one of these has changed: migration files (names, sizes, mtimes), the rows in `django_migrations`, the default database's settings, or the Django version.
+* **Environment files:** updating `.env` and `.env.*` files in the project reload as expected since settings may read them.
 * **Integrates with other libraries:** packages that override the `runserver` command like `django.contrib.staticfiles`, `whitenoise.runserver_nostatic`, `django-livereload-server`, etc. all work as expected. Note: the `daphne` `runserver` is not supported.
-* **Warmed setup:** the next fork runs `django.setup()` as soon as possible -- depending on what files get updated, it either gets used or ignored. Set `DJ_SPRY_WARM=0` to disable this feature.
+* **Installing packages works as expected:** any install, upgrade or uninstall reloads the server as expected.
+* **Code outside the project:** editable installs and code on `PYTHONPATH` reload the server as expected.
 
 ## Measured
 
@@ -57,10 +75,9 @@ Example project (`example/`: admin, DRF, django-ninja), Django 6.1, Python 3.14,
 |---|---|---|
 | stock `runserver` (StatReloader) | 1190 ms | 1270 ms |
 | stock + django-watchfiles | 450–500 ms | 400–490 ms |
-| **dj-spry** | **53–63 ms** | ~360 ms |
+| **dj-spry** | **53–63 ms** | ~430 ms |
 
 The saving per reload is the import time of Django and your libraries, so it grows with the project's dependencies.
-
 
 ## Preventing threads
 
@@ -100,7 +117,7 @@ SENTRY_DSN = env("SENTRY_DSN", default="")
 
 ## Background work started in `ready()`
 
-The next server is set up ahead while the current one serves (see "Features"), so code in
+The next server is set up ahead while the current one serves (see "How?" and `DJ_SPRY_WARM`), so code in
 `AppConfig.ready()` runs in both at once, `RUN_MAIN` set in each. For most threads that is
 harmless: error reporters and tracing exporters just have a second idle sender. A job
 scheduler or queue worker started there would run its jobs twice. dj-spry can't tell these
@@ -143,7 +160,7 @@ The debugger has to reconnect after each reload, as with stock.
 * Signal receivers and system checks from preloaded libraries are registered before the project's, which can change their order.
 * Code in `settings.py` may run once per preloader rather than once per server; put per-server code in `AppConfig.ready()`.
 * `ready()` runs in the next server ahead of time, so background work started there runs twice for a while; see "Background work started in `ready()`" above. That work is wasted when the next server is thrown away (after a model or `admin.py` edit).
-* Editing a preloaded file (e.g. `settings.py`) costs about as much as a stock restart.
+* Editing a preloaded file (e.g. `settings.py`) restarts the preloader, so it costs about as much as stock with django-watchfiles.
 * `watch_dir` folders outside the project aren't watched.
 * A `file_changed` receiver can't stop a reload caused by a Python change.
 * A custom `runserver` with its own default port or address isn't honored; pass the address to `dev`.
