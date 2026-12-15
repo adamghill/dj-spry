@@ -1,5 +1,5 @@
 <h1 align="center">dj-spry</h1>
-<p align="center"><em>Snappy reloads for the Django development server to stop waiting around.</em> 🏃</p>
+<p align="center"><em>A nimbler Django dev server that reloads before you can cmd-tab.</em> 🏃</p>
 
 A Django development server that reloads in a fraction of the time compared to stock Django `runserver`.
 
