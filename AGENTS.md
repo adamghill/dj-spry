@@ -122,8 +122,6 @@ works is in `docs/adr/` and the docstrings.
 **Warm server** (`Zygote.spawn_warm`)
 - **`DJ_SPRY_WARM=0` turns it off and every reload is cold**: the README's fix for debugpy and
   schedulers. Guard: `test_attaching_debugpy_survives_reloads` (runs with it off).
-- **Spawned before learning starts**: learning can take seconds, and a save meanwhile
-  should not get a cold server. Guard: `test_the_next_server_is_set_up_before_learning_starts`.
 - **Set up ahead, never forked from**: its `ready()` threads are fine. Guard:
   `test_every_server_is_forked_from_the_zygote_never_from_a_warm_one`.
 - **Used only if nothing it read changed**: `touched` events first, ctime second; files it
