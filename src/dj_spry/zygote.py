@@ -668,8 +668,11 @@ class Zygote:
             times = [float(t) for t in rest.split()] or [time.time()]
             self.fork_child(times[0], saved=times[1] if len(times) > 1 else None)
         elif cmd == "learn":
-            self.learn()
+            # The warm server first: learning can take seconds (each probe round re-imports what
+            # it found clean), and a save meanwhile should not wait for a cold server. The warm
+            # server imports the new libraries itself; the next one forks from them.
             self.spawn_warm()
+            self.learn()
         elif cmd == "changed" and self.child is not None:
             assert self.child_w is not None  # set with self.child
             with contextlib.suppress(BlockingIOError, BrokenPipeError):
