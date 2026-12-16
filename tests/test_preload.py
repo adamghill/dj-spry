@@ -249,3 +249,30 @@ def test_a_thread_pool_that_finished_is_not_counted_as_a_thread():
         with ThreadPoolExecutor(max_workers=1) as pool:
             pool.submit(lambda: 1).result()
         assert not preload.more_threads(base)
+
+
+def test_the_learned_cache_survives_a_rebuild_with_the_same_packages(tmp_path, monkeypatch):
+    # A Docker image build or a fresh virtualenv: new site-packages mtimes, same packages.
+    site = tmp_path / "site-packages"
+    site.mkdir()
+    (site / "Django-5.2.1.dist-info").mkdir()
+    (site / "_editable.pth").write_text("/src/lib\n")
+    monkeypatch.setattr(preload, "site_roots", lambda: (str(site),))
+    project = tmp_path / "proj"
+    project.mkdir()
+    preload.Cache(str(project)).save(["rest_framework"], ["ddtrace"])
+    key = preload.installed()
+    os.utime(site, ns=(1, 1))
+    (site / "Django-5.2.1.dist-info" / "RECORD").write_text("")
+    assert preload.installed() == key
+    cache = preload.Cache(str(project))
+    assert (cache.modules, cache.bad) == (["rest_framework"], ["ddtrace"])
+    (site / "_editable.pth").write_text("/src/other\n")
+    assert preload.installed() != key
+    (site / "_editable.pth").write_text("/src/lib\n")
+    (site / "Django-5.2.1.dist-info").rename(site / "Django-5.2.2.dist-info")
+    upgraded = preload.installed()
+    assert upgraded != key
+    # A git dependency at another commit, same version
+    (site / "Django-5.2.2.dist-info" / "direct_url.json").write_text('{"vcs_info": {"commit_id": "abc"}}')
+    assert preload.installed() != upgraded
