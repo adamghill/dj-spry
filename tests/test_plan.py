@@ -356,3 +356,18 @@ def test_external_files_are_recomputed_only_when_a_state_file_is_rewritten(tmp_p
     assert sup.external_files() == [lib] and len(computed) == 1
     state.write_json(str(state_dir), state.CHILD_REPORT, {"pid": 2, "modules": []})
     assert sup.external_files() == [] and len(computed) == 2
+
+
+def test_a_library_file_edited_after_the_server_loaded_it_counts_when_first_polled(tmp_path):
+    # It joins the polled list when the server reports, up to a second before the first poll:
+    # an edit in between must not become the baseline.
+    import time
+
+    old, edited = tmp_path / "old.py", tmp_path / "edited.py"
+    old.write_text("a\n")
+    edited.write_text("a\n")
+    os.utime(old, ns=(1, 1))
+    loaded = time.time() - 5
+    w = Watcher(str(tmp_path), lambda: [str(old), str(edited)], loaded_at=lambda: loaded)
+    assert w.poll() == {str(edited)}
+    assert w.poll() == set()
