@@ -456,18 +456,51 @@ def environment():
     return hashlib.sha1("|".join(parts).encode(), usedforsecurity=False).hexdigest()
 
 
+def installed():
+    """The interpreter and what is installed, by name and version: the learned cache's key.
+
+    ``environment()`` would do, but site-packages' mtime moves whenever it is rebuilt, even
+    with the same packages: each Docker image build, each fresh virtualenv in CI. Here only
+    an install, upgrade or removal counts: distributions by their metadata folder's name
+    (``Django-5.2.1.dist-info``), where a direct (git, local) install came from
+    (``direct_url.json``: a commit, a path), and ``.pth`` files by content (editable installs).
+    """
+    parts = [sys.version]
+    for root in site_roots():
+        parts.append(root)
+        try:
+            names = sorted(os.listdir(root))
+        except OSError:
+            continue
+        for name in names:
+            if name.endswith((".dist-info", ".egg-info", ".egg-link")):
+                parts.append(name)
+                parts.append(_read(os.path.join(root, name, "direct_url.json")))
+            elif name.endswith(".pth"):
+                parts.append(f"{name}:{_read(os.path.join(root, name))}")
+    return hashlib.sha1("\0".join(parts).encode(), usedforsecurity=False).hexdigest()
+
+
+def _read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
 class Cache:
     """What earlier runs learned for this project: modules worth preloading, and bad ones.
 
-    Discarded when the environment changes: a module that failed may import now, and
-    one that imported may be gone.
+    Discarded when the installed packages change (``installed()``): a module that failed
+    may import now, and one that imported may be gone.
     """
 
     def __init__(self, project_dir):
         from dj_spry.speedups import cache_path
 
         self.path = cache_path(project_dir, ".json")
-        self.env = environment()
+        self.env = installed()
         self.modules, self.bad = [], []
         try:
             with open(self.path) as f:

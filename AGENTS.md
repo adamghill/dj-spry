@@ -57,6 +57,9 @@ works is in `docs/adr/` and the docstrings.
   Guard: the `probe_all` tests in `test_preload.py`,
   `test_settings_that_start_a_thread_cost_one_more_round_not_one_per_module`,
   `test_settings_that_start_a_thread_keep_their_readers_out_until_they_change`.
+- **The learned cache is keyed on what is installed (`preload.installed`), not site-packages'
+  mtime**: a Docker image rebuild or a fresh virtualenv with the same packages keeps it.
+  Guard: `test_the_learned_cache_survives_a_rebuild_with_the_same_packages`.
 - **Every file the zygote loaded is pinned**: libraries import `settings.py` early. Guard:
   `test_editing_settings_preloaded_by_a_library_restarts_the_zygote`.
 - **`NEVER_PRELOAD`**: per-process import state (django-browser-reload's `version_id`) or broken
