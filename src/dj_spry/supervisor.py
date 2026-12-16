@@ -187,15 +187,19 @@ class ContentHashes:
         return out
 
     def remember(self, paths, before):
-        """Hash ``paths`` not modified since ``before`` (a time.time()) and not hashed yet."""
+        """Hash ``paths`` not modified since ``before`` (a time.time()) and not hashed yet.
+
+        By ctime as well as mtime: an edit can set its mtime back (``touch -r``, a tool keeping
+        timestamps), and hashing it here would make its own change look like no change."""
         limit = int(before * 1e9)
         for p in paths:
             if p in self.known:
                 continue
             try:
-                if os.stat(p).st_mtime_ns >= limit:
-                    continue
+                st = os.stat(p)
             except OSError:
+                continue
+            if st.st_mtime_ns >= limit or st.st_ctime_ns >= limit:
                 continue
             self.known[p] = self._state(p)
 

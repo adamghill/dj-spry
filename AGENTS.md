@@ -110,7 +110,8 @@ works is in `docs/adr/` and the docstrings.
 - **A save that changes nothing doesn't reload**, except while the server is down; only files
   `plan` would act on are hashed; untouched ctimes are no event. Guard:
   `test_a_save_that_changes_nothing_does_not_reload`, `test_while_the_server_is_down_any_save_retries`,
-  `test_only_files_that_could_reload_something_are_read`, `test_events_for_files_nobody_changed_are_not_saves`.
+  `test_only_files_that_could_reload_something_are_read`, `test_events_for_files_nobody_changed_are_not_saves`,
+  `test_content_hashes_do_not_trust_an_edit_that_set_its_mtime_back`.
 
 **Warm server** (`Zygote.spawn_warm`)
 - **`DJ_SPRY_WARM=0` turns it off and every reload is cold**: the README's fix for debugpy and
