@@ -271,8 +271,11 @@ class Watcher:
     polling. Library files outside the project (site-packages) are stat-polled.
     """
 
-    def __init__(self, project_dir, external_files, extra=(), state_dir=None, editable=()):
+    def __init__(self, project_dir, external_files, extra=(), state_dir=None, editable=(), loaded_at=None):
         self.project_dir = project_dir
+        # When the serving server was forked (time.time()), or None: a library file first polled
+        # after that may have changed since that server loaded it.
+        self.loaded_at = loaded_at or (lambda: None)
         self.editable = list(editable)  # editable installs' source folders: OS events, like the project
         # dj-spry's own files, written while serving, are never changes
         self.own = [os.path.realpath(state_dir)] if state_dir else []
@@ -290,14 +293,18 @@ class Watcher:
         self.watchfiles = watchfiles
         self.kind = "watchfiles" if watchfiles else "stat polling"
 
-    def _stat(self, paths):
+    def _stat(self, paths, since=None):
+        """The paths whose mtime moved since the last call. A path not seen before counts as
+        changed if it was modified after ``since`` (a time.time()), else it is the baseline."""
         changed = set()
+        limit = None if since is None else int(since * 1e9)
         for p in paths:
             try:
                 m = os.stat(p).st_mtime_ns
             except OSError:
                 m = None
-            old = self.mtimes.get(p, m)
+            edited_since = limit is not None and m is not None and m >= limit
+            old = self.mtimes.get(p, 0 if edited_since else m)
             self.mtimes[p] = m
             if old != m:
                 changed.add(p)
@@ -309,7 +316,7 @@ class Watcher:
     def poll(self):
         """Changed library files and missing ``--watch`` paths (see EXTERNAL_POLL_SECONDS)."""
         self.polled_at = time.monotonic()
-        return self._stat(self.external_files()) | self._stat(self.extra_polled)
+        return self._stat(self.external_files(), self.loaded_at()) | self._stat(self.extra_polled)
 
     def _project_files(self):
         for root, dirs, files in os.walk(self.project_dir):
@@ -350,7 +357,7 @@ class Watcher:
             self._stat(polled())
             while True:
                 time.sleep(0.5)
-                yield self._stat(polled()) | self._stat(self.external_files())
+                yield self._stat(polled()) | self._stat(self.external_files(), self.loaded_at())
 
     def restart_files(self, watch):
         """Dotenv files in the project and every file under ``watch``: the files that restart
@@ -607,7 +614,12 @@ class Supervisor:
 
     def run(self):
         watcher = Watcher(
-            self.project_dir, self.external_files, self.watch, state_dir=self.state_dir, editable=self.editable
+            self.project_dir,
+            self.external_files,
+            self.watch,
+            state_dir=self.state_dir,
+            editable=self.editable,
+            loaded_at=lambda: (state.read_json(self.state_dir, state.CHILD_PID) or {}).get("started"),
         )
         log(f"watching {self.project_dir} with {watcher.kind}")
         if self.editable:

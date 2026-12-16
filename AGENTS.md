@@ -103,7 +103,10 @@ works is in `docs/adr/` and the docstrings.
 - **Library files are stat-polled on quiet ticks, never between a change and its reload**;
   the list is rebuilt only when a state file is rewritten. Guard:
   `test_library_files_are_polled_on_quiet_ticks_not_before_a_reload`,
-  `test_external_files_are_recomputed_only_when_a_state_file_is_rewritten`.
+  `test_external_files_are_recomputed_only_when_a_state_file_is_rewritten`. A file first polled
+  counts as changed if modified after the server was forked. Guard:
+  `test_a_library_file_edited_after_the_server_loaded_it_counts_when_first_polled`,
+  `test_code_outside_the_project_reloads_like_stock` (Linux).
 - **Package changes start a fresh zygote once site-packages settles**. Guard:
   `test_installing_a_package_starts_a_fresh_zygote`.
 - **A changed `.py` file's bytecode is deleted first**. Guard:
