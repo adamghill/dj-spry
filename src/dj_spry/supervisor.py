@@ -34,6 +34,9 @@ WATCH_STEP_MS = 5
 OBJC_ADDED = "DJ_SPRY_SET_OBJC_FORK_SAFETY"  # dj-spry, not the user, set OBJC_DISABLE_INITIALIZE_FORK_SAFETY
 TOUCHED_MAX = 500  # more changed files than this in one go (a git checkout): "*" instead of a list
 PACKAGES_SETTLE_SECONDS = 1.0  # site-packages unchanged this long: the install is done
+# Library files outside the project are stat-polled this often (stock polls every second), and
+# never between a project change and the reload it starts: thousands of stats cost ~30 ms.
+EXTERNAL_POLL_SECONDS = 1.0
 
 IGNORED_DIRS = {
     ".git",
@@ -207,6 +210,15 @@ class ContentHashes:
         return out
 
 
+def state_identity(state_dir, name):
+    """Changes whenever ``state.write_json`` rewrites the file (it replaces it: a new inode)."""
+    try:
+        st = os.stat(os.path.join(state_dir, name))
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 def saved_at(paths, noticed):
     """When the newest of ``paths`` was saved, to time a reload from the save, as the developer
     feels it, not from when the watcher noticed it. ``noticed`` if that looks wrong (a copy
@@ -266,6 +278,7 @@ class Watcher:
         self.extra_watched = [p for p in outside if os.path.exists(p)]
         self.extra_polled = [p for p in outside if not os.path.exists(p)]
         self.mtimes = {}
+        self.polled_at = None  # time.monotonic() of the last external poll
         try:
             import watchfiles
         except ImportError:
@@ -285,6 +298,14 @@ class Watcher:
             if old != m:
                 changed.add(p)
         return changed
+
+    def poll_due(self):
+        return self.polled_at is None or time.monotonic() - self.polled_at >= EXTERNAL_POLL_SECONDS
+
+    def poll(self):
+        """Changed library files and missing ``--watch`` paths (see EXTERNAL_POLL_SECONDS)."""
+        self.polled_at = time.monotonic()
+        return self._stat(self.external_files()) | self._stat(self.extra_polled)
 
     def _project_files(self):
         for root, dirs, files in os.walk(self.project_dir):
@@ -313,7 +334,10 @@ class Watcher:
                 raise_interrupt=True,
             ):
                 changed = {os.path.realpath(p) for _, p in changes}
-                yield changed | self._stat(self.external_files()) | self._stat(self.extra_polled)
+                if changed:
+                    yield changed  # handled before any polling
+                if not changed or self.poll_due():
+                    yield self.poll()
         else:
 
             def polled():
@@ -386,6 +410,7 @@ class Supervisor:
         self.hashes = ContentHashes()
         self.packages = preload.environment()
         self.packages_changed_at = None
+        self._external = (None, [])  # (state files' identities, external_files() for them)
 
     # -- installed packages ------------------------------------------------------
 
@@ -466,7 +491,17 @@ class Supervisor:
     def external_files(self):
         """Files the zygote or the child loaded outside the project, as stock watches every loaded
         module: stat-polled. site-packages, ``PYTHONPATH``, ``.pth`` folders; not the standard
-        library, nor editable installs (watched with OS events)."""
+        library, nor editable installs (watched with OS events).
+
+        Recomputed only when the zygote or the child rewrote its state file (each write
+        replaces the file, so a new inode): it runs every second, and big projects load
+        thousands of library files."""
+        key = tuple(state_identity(self.state_dir, n) for n in (state.ZYGOTE, state.CHILD_REPORT))
+        if key != self._external[0]:
+            self._external = (key, self._external_files())
+        return self._external[1]
+
+    def _external_files(self):
         files = set((state.read_json(self.state_dir, state.ZYGOTE) or {}).get("pinned", []))
         rep = state.read_json(self.state_dir, state.CHILD_REPORT) or {}
         files.update(f for _, f in rep.get("modules", []) if f)

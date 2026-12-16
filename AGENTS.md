@@ -97,6 +97,10 @@ works is in `docs/adr/` and the docstrings.
   polled. Guard: `test_code_outside_the_project_reloads_like_stock`.
 - **`.env`, `.env.*` and `--watch` paths restart the zygote**: settings may read them. Guard:
   `test_dotenv_edits_restart_with_new_settings`, `test_watch_option_restarts_on_files_outside_the_project`.
+- **Library files are stat-polled on quiet ticks, never between a change and its reload**;
+  the list is rebuilt only when a state file is rewritten. Guard:
+  `test_library_files_are_polled_on_quiet_ticks_not_before_a_reload`,
+  `test_external_files_are_recomputed_only_when_a_state_file_is_rewritten`.
 - **Package changes start a fresh zygote once site-packages settles**. Guard:
   `test_installing_a_package_starts_a_fresh_zygote`.
 - **A changed `.py` file's bytecode is deleted first**. Guard:

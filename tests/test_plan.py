@@ -5,8 +5,8 @@ import os
 
 import pytest
 
-from dj_spry import preload
-from dj_spry.supervisor import editable_roots, glob_match, plan, segments_match
+from dj_spry import preload, state, supervisor
+from dj_spry.supervisor import Supervisor, Watcher, editable_roots, glob_match, plan, segments_match
 
 P = "/proj"
 VIEWS, SETTINGS, UNUSED = f"{P}/shop/views.py", f"{P}/proj/settings.py", f"{P}/scripts/tool.py"
@@ -279,3 +279,61 @@ def test_only_files_that_could_reload_something_are_read(tmp_path, monkeypatch):
     sup.on_changes({db, views}, 0)
     assert read == [views]
     assert sent[-1].startswith("fork ")
+
+
+class FakeWatchfiles:
+    """watchfiles.watch() yielding the given batches; an empty one is a timeout."""
+
+    class DefaultFilter:
+        ignore_dirs = ()
+
+        def __init__(self, **kwargs):
+            pass
+
+    def __init__(self, batches):
+        self.batches = batches
+
+    def watch(self, *paths, **kwargs):
+        yield from self.batches
+
+
+def test_library_files_are_polled_on_quiet_ticks_not_before_a_reload(tmp_path, monkeypatch):
+    lib = tmp_path / "lib.py"
+    lib.write_text("a\n")
+    views = os.path.realpath(tmp_path / "views.py")
+    polls = []
+
+    def external_files():
+        polls.append(True)
+        return [str(lib)]
+
+    w = Watcher(str(tmp_path), external_files)
+    w.watchfiles = FakeWatchfiles([set(), {(1, views)}, {(1, views)}, set()])
+    # monotonic() per poll_due() check and per poll()
+    clock = iter([0.0, 0.1, 5.0, 5.0, 5.1])
+    monkeypatch.setattr(supervisor.time, "monotonic", lambda: next(clock))
+    batches = iter(w)
+    assert next(batches) == set() and len(polls) == 1  # a quiet tick polls
+    assert next(batches) == {views} and len(polls) == 1  # a change is handed over unpolled
+    lib.write_text("bb\n")
+    os.utime(lib, ns=(1, 1))
+    assert next(batches) == {views} and len(polls) == 1  # handed over first...
+    assert next(batches) == {str(lib)} and len(polls) == 2  # ...then polled: a second had passed
+    assert next(batches) == set() and len(polls) == 3
+
+
+def test_external_files_are_recomputed_only_when_a_state_file_is_rewritten(tmp_path, monkeypatch):
+    project, state_dir = tmp_path / "proj", tmp_path / "state"
+    project.mkdir()
+    state_dir.mkdir()
+    sup = Supervisor(os.path.realpath(project), str(state_dir), [], sock=None)
+    sup.site_roots = (str(tmp_path / "site"),)
+    lib = str(tmp_path / "site" / "lib.py")
+    state.write_json(str(state_dir), state.CHILD_REPORT, {"pid": 1, "modules": [["lib", lib]]})
+    computed = []
+    real = sup._external_files
+    monkeypatch.setattr(sup, "_external_files", lambda: computed.append(True) or real())
+    assert sup.external_files() == [lib]
+    assert sup.external_files() == [lib] and len(computed) == 1
+    state.write_json(str(state_dir), state.CHILD_REPORT, {"pid": 2, "modules": []})
+    assert sup.external_files() == [] and len(computed) == 2
