@@ -8,8 +8,8 @@ Both keep stock's results exactly; they only avoid recomputing them.
   patterns for each model. Results are memoized, and saved for the next server process.
 * ``MigrationCheckCache``: runserver's unapplied-migrations check imports every migration
   file. Its result depends only on the migration files, the applied-migrations table and a
-  few settings; when none of those changed since a check that found nothing to report, the
-  check is skipped. A check that reports something is never skipped.
+  few settings; when none of those changed since the last check, the check is skipped and
+  what it printed (the unapplied-migrations warning, or nothing) is printed again.
 """
 
 import hashlib
@@ -187,35 +187,52 @@ def migration_key():
 
 
 class MigrationCheckCache:
-    """Wraps a runserver command's ``check_migrations``; ``self.skipped`` says what happened."""
+    """Wraps a runserver command's ``check_migrations``; ``self.skipped`` says what happened.
+
+    Only Django's own check: a project's override may print what depends on other inputs.
+    """
 
     def __init__(self, project_dir):
         self.path = cache_path(project_dir, "-migrations.json")
         self.skipped = None
 
     def install(self, cmd):
+        from django.core.management.base import BaseCommand
+
+        if getattr(type(cmd), "check_migrations", None) is not BaseCommand.check_migrations:
+            return
         stock = cmd.check_migrations
 
         def check_migrations():
             key = migration_key()
-            if key is not None and (_read_json(self.path) or {}).get("clean") == key:
+            if key is not None:
+                # Escape codes are part of what was printed: never replay them to a plain terminal.
+                key = f"{key}:{'color' if cmd.style.NOTICE('x') != 'x' else 'plain'}"
+            saved = _read_json(self.path) or {}
+            if key is not None and saved.get("key") == key and isinstance(saved.get("writes"), list):
                 self.skipped = True
+                for args, kwargs in saved["writes"]:
+                    cmd.stdout.write(*args, **kwargs)
                 return
             self.skipped = False
-            wrote = []
+            writes = []
             stdout = cmd.stdout
             original_write = stdout.write
 
             def write(*args, **kwargs):
-                wrote.append(True)
+                writes.append([list(args), kwargs])
                 return original_write(*args, **kwargs)
 
             stdout.write = write
             try:
-                stock()
+                stock()  # if it raises, nothing is saved
             finally:
                 stdout.write = original_write
-            if key is not None and not wrote:
-                write_json(self.path, {"clean": key})
+            if key is not None:
+                try:
+                    data = json.loads(json.dumps({"key": key, "writes": writes}))
+                except (TypeError, ValueError):  # a style function, say: can't be replayed
+                    return
+                write_json(self.path, data)
 
         cmd.check_migrations = check_migrations

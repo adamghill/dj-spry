@@ -16,7 +16,8 @@ Skip or move such work only where the result is provably the same as stock's (`s
   version. Callers get fresh copies, so nothing can mutate stored results.
 - **Migrations check:** hash its inputs (migration file names/sizes/mtimes, `django_migrations`
   rows, default database, `INSTALLED_APPS`, `AUTH_USER_MODEL`, `MIGRATION_MODULES`; ~2 ms).
-  Skip only when the hash matches one saved after a check that printed nothing.
+  Skip only when the hash matches one saved after a check that printed nothing. *Amended by
+  0025: skip whenever the hash matches, and print again what that check printed.*
 - **Database connection:** the warm server (0019) opens it ahead; serving starts by closing
   connections that died (`is_usable`, 0.2 ms). The query still runs at reload time.
 

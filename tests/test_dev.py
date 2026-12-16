@@ -335,23 +335,30 @@ def manage(project, *args):
 
 
 def test_migration_check_is_skipped_only_while_nothing_changed(project):
+    # Skipped and its warning replayed while its inputs are unchanged: the same text, always.
     manage(project, "migrate")
     notice = "unapplied migration(s)"
+    two, one = "You have 2 unapplied migration(s)", "You have 1 unapplied migration(s)"
     with Server(project) as s:
         assert notice not in s.output()
         assert reload_view(s, project, 2)["migration_check_skipped"] is True  # first child checked
-        manage(project, "makemigrations", "shop")  # a new migration file, imported by nothing
+        manage(project, "makemigrations", "shop")  # new migration files, imported by nothing
+        manage(project, "makemigrations", "shop", "--empty")
         assert reload_view(s, project, 3)["migration_check_skipped"] is False
-        assert s.output().count(notice) == 1
-        assert reload_view(s, project, 4)["migration_check_skipped"] is False  # reports aren't cached
-        assert s.output().count(notice) == 2
-        manage(project, "migrate")  # as from another terminal: only the database changes
+        assert s.output().count(two) == 1
+        assert reload_view(s, project, 4)["migration_check_skipped"] is True
+        assert s.output().count(two) == 2  # replayed
+        manage(project, "migrate", "shop", "0001")  # as from another terminal: only the database changes
         assert reload_view(s, project, 5)["migration_check_skipped"] is False
         assert reload_view(s, project, 6)["migration_check_skipped"] is True
-        assert s.output().count(notice) == 2
-        manage(project, "migrate", "shop", "zero")  # only the database changes, files don't
+        assert s.output().count(one) == 2
+        manage(project, "migrate")
         assert reload_view(s, project, 7)["migration_check_skipped"] is False
-        assert s.output().count(notice) == 3
+        assert reload_view(s, project, 8)["migration_check_skipped"] is True
+        assert s.output().count(notice) == 4
+        manage(project, "migrate", "shop", "zero")  # only the database changes, files don't
+        assert reload_view(s, project, 9)["migration_check_skipped"] is False
+        assert s.output().count(two) == 3
 
 
 def test_installing_a_package_starts_a_fresh_zygote(project, tmp_path):

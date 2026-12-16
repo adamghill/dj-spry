@@ -60,7 +60,7 @@ Environment variables can also be used to configure dj-spry:
 * **No reload for a save that changes nothing:** `dj-spry` keeps a hash of each file's contents in memory and skips saves with no changes.
 * **No stale bytecode:** prevent running old .pyc files.
 * **Cached reversed URLs:** Django turns every URL regex into reverse-lookup templates; `dj-spry` memoizes them for use by the next fork.
-* **Unapplied-migrations check is skipped when possible:** skip unless one of these has changed: migration files (names, sizes, mtimes), the rows in `django_migrations`, the default database's settings, or the Django version.
+* **Unapplied-migrations check is skipped when possible:** skip unless one of these has changed: migration files (names, sizes, mtimes), the rows in `django_migrations`, the default database's settings, or the Django version. Its unapplied-migrations warning, if any, is shown again on each reload, as stock shows it.
 * **Environment files:** updating `.env` and `.env.*` files in the project reload as expected since settings may read them.
 * **Integrates with other libraries:** packages that override the `runserver` command like `django.contrib.staticfiles`, `whitenoise.runserver_nostatic`, `django-livereload-server`, etc. all work as expected. Note: the `daphne` `runserver` is not supported.
 * **Installing packages works as expected:** any install, upgrade or uninstall reloads the server as expected.

@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from pathlib import Path
@@ -5,7 +6,8 @@ from pathlib import Path
 import pytest
 from django.utils.regex_helper import normalize
 
-from dj_spry.speedups import CACHE_DIR, UrlMemo, cache_path, write_json
+from dj_spry import speedups
+from dj_spry.speedups import CACHE_DIR, MigrationCheckCache, UrlMemo, cache_path, write_json
 
 PATTERNS = [
     r"^admin/shop/item/(?P<object_id>.+)/change/\Z",
@@ -102,3 +104,43 @@ def test_cache_falls_back_to_the_home_cache_when_the_project_is_read_only(tmp_pa
     assert json.loads(Path(path).read_text()) == {"a": 1}
     assert not (tmp_path / "home-cache" / "dj-spry" / ".gitignore").exists()  # markers only in projects
     assert not (project / CACHE_DIR).exists()
+
+
+def run_migration_check(project_dir, **options):
+    """Django's check, as a fake that prints the warning: (output, skipped, stock calls)."""
+    from django.core.management.base import BaseCommand
+
+    out, calls = io.StringIO(), []
+    cmd = BaseCommand(stdout=out, **options)
+
+    def stock():
+        calls.append(True)
+        cmd.stdout.write(cmd.style.NOTICE("You have 1 unapplied migration(s)."))
+
+    cmd.check_migrations = stock
+    cache = MigrationCheckCache(project_dir)
+    cache.install(cmd)
+    cmd.check_migrations()
+    return out.getvalue(), cache.skipped, len(calls)
+
+
+def test_the_migrations_warning_is_replayed_exactly_and_never_in_other_colors(tmp_path, monkeypatch):
+    monkeypatch.setattr(speedups, "migration_key", lambda: "same inputs")
+    plain = run_migration_check(str(tmp_path), no_color=True)
+    assert plain[1:] == (False, 1) and "unapplied" in plain[0]
+    assert run_migration_check(str(tmp_path), no_color=True) == (plain[0], True, 0)
+    colored = run_migration_check(str(tmp_path), force_color=True)
+    assert colored[1:] == (False, 1) and colored[0] != plain[0]
+    assert run_migration_check(str(tmp_path), force_color=True) == (colored[0], True, 0)
+
+
+def test_a_projects_own_migration_check_always_runs(tmp_path):
+    from django.core.management.base import BaseCommand
+
+    class Command(BaseCommand):
+        def check_migrations(self):
+            pass
+
+    cmd = Command()
+    MigrationCheckCache(str(tmp_path)).install(cmd)
+    assert "check_migrations" not in vars(cmd)
