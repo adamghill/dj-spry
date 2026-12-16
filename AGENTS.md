@@ -136,8 +136,11 @@ works is in `docs/adr/` and the docstrings.
 
 **Speedups reuse results, never change them** (`speedups.py`)
 - URL memo hands out copies. Guard: `test_url_memo_hands_out_fresh_objects`.
-- Migrations check skipped only while its inputs are unchanged. Guard:
-  `test_migration_check_is_skipped_only_while_nothing_changed`.
+- Migrations check skipped only while its inputs are unchanged, its output replayed exactly
+  (colored or not), and only Django's own check. Guard:
+  `test_migration_check_is_skipped_only_while_nothing_changed`,
+  `test_the_migrations_warning_is_replayed_exactly_and_never_in_other_colors`,
+  `test_a_projects_own_migration_check_always_runs`.
 
 The supervisor may use threads (watchfiles does). Processes talk through one-line commands on a
 pipe and atomically written JSON files in the state dir (`state.py`).

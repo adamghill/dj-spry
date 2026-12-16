@@ -33,3 +33,4 @@ Statuses: **Accepted** (on `main`), **Prototype** (branch / draft PR), **Experim
 | 0022 | [Partial re-import of changed modules](0022-partial-reimport.md) | Experimental, opt-in, being tested |
 | 0023 | [Python 3.15 lazy imports (PEP 810)](0023-lazy-imports.md) | Rejected |
 | 0024 | [Hand off django-browser-reload's event stream](0024-browser-reload-stream-handoff.md) | Proposed |
+| 0025 | [Replay the unapplied-migrations warning while its inputs are unchanged](0025-replay-the-migrations-warning.md) | Accepted (amends 0009) |
