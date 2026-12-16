@@ -188,6 +188,25 @@ def test_content_hashes_do_not_trust_files_modified_after_the_fork(tmp_path):
     assert ContentHashes().changed([str(other)]) == {str(other)}  # never hashed: counts
 
 
+def test_content_hashes_do_not_trust_an_edit_that_set_its_mtime_back(tmp_path):
+    # The server's report and the next edit can arrive in one watcher tick: the edit's own
+    # content must not be taken as what the server loaded, whatever its mtime says.
+    import time
+
+    from dj_spry.supervisor import ContentHashes
+
+    f = tmp_path / "views.py"
+    f.write_text("A = 1\n")
+    forked = time.time()
+    time.sleep(0.01)
+    old = f.stat()
+    f.write_text("A = 2\n")
+    os.utime(f, ns=(old.st_atime_ns, int((forked - 60) * 1e9)))  # mtime from before the fork
+    hashes = ContentHashes()
+    hashes.remember([str(f)], forked)
+    assert hashes.changed([str(f)]) == {str(f)}
+
+
 def test_reloads_are_timed_from_the_save(tmp_path):
     import time
 
