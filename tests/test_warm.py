@@ -53,3 +53,15 @@ def test_the_supervisor_reports_changed_project_files_before_forking(tmp_path):
     sup.on_changes({os.path.realpath(views), os.path.realpath(outside)}, time.time())
     assert sent[0] == f'touched ["{os.path.realpath(views)}"]'
     assert sent[1].startswith("fork ")  # the server is down: any .py reloads
+
+
+def test_the_next_server_is_set_up_before_learning_starts():
+    # Learning can take seconds; a save meanwhile should find a warm server, not a cold fork.
+    from dj_spry.zygote import Zygote
+
+    z = object.__new__(Zygote)
+    calls = []
+    z.spawn_warm = lambda: calls.append("spawn_warm")
+    z.learn = lambda: calls.append("learn")
+    assert z.command(b"learn")
+    assert calls == ["spawn_warm", "learn"]
