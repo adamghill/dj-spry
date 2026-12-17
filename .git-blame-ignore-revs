@@ -1,0 +1,4 @@
+# Commits `git blame` skips (GitHub reads this file; locally: git config blame.ignoreRevsFile .git-blame-ignore-revs)
+
+# Line length 100, like every other library (ruff reformat, no code changes)
+6fe47e6f15c77cee2c0cf42b789a903118fa8438
