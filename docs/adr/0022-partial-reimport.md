@@ -1,7 +1,6 @@
 # 0022. Partial re-import of changed modules
 
-Status: Experimental, opt-in, being tested · 2026-12-14 · `75eef41`, branch
-`partial-reimport`
+Status: Experimental, opt-in, being tested · 2026-12-14 · [`1ed67bd`](https://github.com/adamghill/dj-spry/commit/1ed67bd), branch [`partial-reimport`](https://github.com/adamghill/dj-spry/tree/partial-reimport)
 
 ## Context
 After the warm server, what's left on a real project is system checks importing the URLconf
@@ -28,4 +27,4 @@ With `DJ_SPRY_PARTIAL=1` (`partial.py`):
 - The warm server is used once and thrown away, so re-imports never pile up.
 
 ## Alternatives considered
-- Patch function bodies in place: 0012.
+- Patch function bodies in place: [0012](0012-hot-patching-function-bodies.md).

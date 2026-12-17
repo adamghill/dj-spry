@@ -1,6 +1,6 @@
 # 0006. Send Django's reload signals the way stock does
 
-Status: Accepted · 2026-12-13 · `2f50531`
+Status: Accepted · 2026-12-13 · [`2f50531`](https://github.com/adamghill/dj-spry/commit/2f50531)
 
 ## Context
 Reading other dev servers (runserver_plus, Werkzeug, hupper, django-browser-reload, daphne,

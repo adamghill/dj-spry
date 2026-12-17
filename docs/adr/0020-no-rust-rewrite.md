@@ -10,7 +10,7 @@ Measured breakdown of a view-edit reload: example project 60 ms (28 ms noticing,
 ## Decision
 Neither.
 - The time is the project's own Python being re-run; Rust can't speed that up. Re-running less
-  of it can (0022).
+  of it can ([0022](0022-partial-reimport.md)).
 - The supervisor and zygote are a few ms of Python per reload.
 - watchfiles is already Rust; its ~15 ms floor on macOS is FSEvents' delivery latency. kqueue
-  (0017) avoids it; on Linux inotify is already near-instant.
+  ([0017](0017-kqueue-per-file-watching.md)) avoids it; on Linux inotify is already near-instant.

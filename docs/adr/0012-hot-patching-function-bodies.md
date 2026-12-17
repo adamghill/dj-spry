@@ -8,5 +8,5 @@ When an edit only changes a function body, swap the new code into the running se
 attached debugger survive.
 
 ## Decision
-Not pursued. It's the one idea that's genuinely not stock-like. Partial re-import (0022) goes
+Not pursued. It's the one idea that's genuinely not stock-like. Partial re-import ([0022](0022-partial-reimport.md)) goes
 after the same cost with a fresh process each time.

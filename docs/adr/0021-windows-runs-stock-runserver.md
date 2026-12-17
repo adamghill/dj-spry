@@ -1,6 +1,6 @@
 # 0021. Windows: `manage.py dev` runs the stock runserver in-process
 
-Status: Accepted · 2026-12-14 · `f92e7c2`
+Status: Accepted · 2026-12-14 · [`f92e7c2`](https://github.com/adamghill/dj-spry/commit/f92e7c2)
 
 ## Context
 No `os.fork` on Windows. `python -m dj_spry` already fell back to stock runserver, but

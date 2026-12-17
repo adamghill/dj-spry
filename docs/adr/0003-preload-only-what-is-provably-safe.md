@@ -1,6 +1,6 @@
 # 0003. Preload only library modules that are provably safe to fork
 
-Status: Accepted · 2026-12-13 · `2f50531`, `a10509d`, `12f5d3f`, `6a484ae`, `dcaa88e`, `28ba754`
+Status: Accepted · 2026-12-13 · [`2f50531`](https://github.com/adamghill/dj-spry/commit/2f50531), [`a10509d`](https://github.com/adamghill/dj-spry/commit/a10509d), [`12f5d3f`](https://github.com/adamghill/dj-spry/commit/12f5d3f), [`6a484ae`](https://github.com/adamghill/dj-spry/commit/6a484ae), [`dcaa88e`](https://github.com/adamghill/dj-spry/commit/dcaa88e), [`28ba754`](https://github.com/adamghill/dj-spry/commit/28ba754)
 
 ## Context
 The zygote must stay single-threaded, must never run an import that fails, and must not hold

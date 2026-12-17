@@ -1,6 +1,6 @@
 # 0002. The child runs the project's own runserver; only the server class changes
 
-Status: Accepted · 2026-12-13 · `2f50531`
+Status: Accepted · 2026-12-13 · [`2f50531`](https://github.com/adamghill/dj-spry/commit/2f50531)
 
 ## Context
 Banners, system checks, static serving and other apps' `runserver` overrides (staticfiles,
@@ -16,4 +16,4 @@ The child runs the project's real `runserver --noreload`. dj-spry only swaps the
 - Overrides that keep Django's socketserver work unchanged.
 - Django puts `ThreadingMixIn` first in the MRO, so only methods it doesn't define can be
   overridden (an early drain implementation was silently disabled by this).
-- Servers that aren't socketservers can't work this way (0008).
+- Servers that aren't socketservers can't work this way ([0008](0008-refuse-non-socketserver-runservers.md)).

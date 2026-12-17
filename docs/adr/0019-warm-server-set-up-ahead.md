@@ -1,6 +1,6 @@
 # 0019. Set the next server up ahead (warm server)
 
-Status: Accepted · 2026-12-14 · `d04f08f`, `e36cae2`, `dba842c`, `41da99b`, `80ed57b`, `dc8a953`
+Status: Accepted · 2026-12-14 · [`d04f08f`](https://github.com/adamghill/dj-spry/commit/d04f08f), [`e36cae2`](https://github.com/adamghill/dj-spry/commit/e36cae2), [`dba842c`](https://github.com/adamghill/dj-spry/commit/dba842c), [`41da99b`](https://github.com/adamghill/dj-spry/commit/41da99b), [`80ed57b`](https://github.com/adamghill/dj-spry/commit/80ed57b), [`dc8a953`](https://github.com/adamghill/dj-spry/commit/dc8a953)
 
 ## Context
 On a real project, `django.setup()` (settings, apps, models, every `ready()` including Sentry and
@@ -35,4 +35,4 @@ View edits: real project 707 → 461 ms (setup 326 → 7 ms); generated 242 → 
 running twice for a while, and debugpy attach needs `DJ_SPRY_WARM=0`.
 
 ## Alternatives considered
-- Fork from a second tier after setup: 0018.
+- Fork from a second tier after setup: [0018](0018-second-zygote-after-setup.md).

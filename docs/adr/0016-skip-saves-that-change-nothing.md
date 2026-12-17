@@ -1,6 +1,6 @@
 # 0016. Skip saves that change nothing (content hashes)
 
-Status: Accepted · 2026-12-13/14 · `0ef4deb`, `6c09214`, `ab9da19`, `673be9d`
+Status: Accepted · 2026-12-13/14 · [`0ef4deb`](https://github.com/adamghill/dj-spry/commit/0ef4deb), [`6c09214`](https://github.com/adamghill/dj-spry/commit/6c09214), [`ab9da19`](https://github.com/adamghill/dj-spry/commit/ab9da19), [`673be9d`](https://github.com/adamghill/dj-spry/commit/673be9d)
 
 ## Context
 Stock reloads on any mtime change, so saving an unchanged file restarts the server.

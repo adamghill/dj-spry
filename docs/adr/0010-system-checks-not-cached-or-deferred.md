@@ -12,5 +12,5 @@ importing the URLconf.
   An opt-in version (~15–50 ms saved) stays parked.
 
 ## Consequences
-The real reduction came from setting the server up ahead (0019) and partial re-import (0022),
+The real reduction came from setting the server up ahead ([0019](0019-warm-server-set-up-ahead.md)) and partial re-import ([0022](0022-partial-reimport.md)),
 which runs the checks before the save.

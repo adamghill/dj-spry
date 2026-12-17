@@ -1,10 +1,10 @@
 # 0026. Set the next server up before learning, not after
 
-Status: Deferred · 2026-12-15 · relates to 0019
+Status: Deferred · 2026-12-15 · relates to [0019](0019-warm-server-set-up-ahead.md)
 
 ## Context
 After the first server reports what it imported, the zygote *learns*: it preloads the library
-modules that server imported, then forks the warm server (0019) for the next reload. With
+modules that server imported, then forks the warm server ([0019](0019-warm-server-set-up-ahead.md)) for the next reload. With
 thread-starting libraries, learning needs one probe round per such library, and on a large
 Docker-based project it took several seconds. A save during that time finds no warm server and
 gets a cold one. That project's cold reloads took 1.9–3.6 s, against ~0.8 s for a warm one.
@@ -44,7 +44,7 @@ after it. A developer is more likely to save after learning finishes.
    not the window.
 
 ## Decision
-Deferred. Keep the order in 0019: learn, then fork the warm server. The window is a cold-cache
+Deferred. Keep the order in [0019](0019-warm-server-set-up-ahead.md): learn, then fork the warm server. The window is a cold-cache
 case only, and keying the cache on installed packages makes cold caches much rarer. None of the
 options is clearly worth its cost without numbers from a project where learning is slow.
 

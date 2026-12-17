@@ -1,6 +1,6 @@
 # 0014. Reload on everything stock would reload on
 
-Status: Accepted · 2026-12-13/14 · `5c1598d`, `78a8b85`, `b9784e8`, `880b29a`, `106527d`
+Status: Accepted · 2026-12-13/14 · [`5c1598d`](https://github.com/adamghill/dj-spry/commit/5c1598d), [`78a8b85`](https://github.com/adamghill/dj-spry/commit/78a8b85), [`b9784e8`](https://github.com/adamghill/dj-spry/commit/b9784e8), [`880b29a`](https://github.com/adamghill/dj-spry/commit/880b29a), [`106527d`](https://github.com/adamghill/dj-spry/commit/106527d)
 
 ## Context
 Stock restarts a fresh interpreter, which re-reads everything. A forked server inherits what the
@@ -25,7 +25,7 @@ The supervisor's job is to see every change stock would act on, and nothing it w
 ## Consequences
 Documented limitations instead of fixes: Docker bind mounts without events
 (`WATCHFILES_FORCE_POLLING=1`), a possible Linux inotify limit (`node_modules` already
-ignored), `watch_dir` outside the project (0006).
+ignored), `watch_dir` outside the project ([0006](0006-follow-stocks-reload-signals.md)).
 
 ## Alternatives considered
 - Restart on any file the zygote opened while preloading: more general; dotenv + `--watch`
@@ -35,4 +35,4 @@ ignored), `watch_dir` outside the project (0006).
 - Compile changed files in the supervisor instead of deleting bytecode: deleting is simpler.
 - `.gitignore`/`.dockerignore` as an ignore list: rejected; `.gitignore` usually lists `.env`
   (and `local_settings.py`, `.mo`), which must be watched. Hashing big files was fixed by
-  hashing only files that could reload something (0016).
+  hashing only files that could reload something ([0016](0016-skip-saves-that-change-nothing.md)).

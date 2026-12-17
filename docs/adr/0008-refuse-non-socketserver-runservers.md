@@ -15,7 +15,7 @@ server with one that takes `application=..., endpoints=...`; the child crashed w
 
 ## Alternatives considered
 - Real daphne support: deferred. daphne can serve on an inherited socket (`fd:fileno=N`
-  endpoint), but would need its own drain logic (0004).
+  endpoint), but would need its own drain logic ([0004](0004-supervisor-owns-the-socket-servers-drain.md)).
 - Also deferred, from the same survey of other dev servers:
   - runserver_plus (Werkzeug) could adopt the socket through `WERKZEUG_SERVER_FD` with
     `WERKZEUG_RUN_MAIN=true`, via a `--command` option.

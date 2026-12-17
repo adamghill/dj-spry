@@ -1,6 +1,6 @@
 # 0004. The supervisor owns the socket; replaced servers drain
 
-Status: Accepted · 2026-12-13 · `2f50531`
+Status: Accepted · 2026-12-13 · [`2f50531`](https://github.com/adamghill/dj-spry/commit/2f50531)
 
 ## Context
 Originally the zygote bound the socket and the old child was killed on reload. A zygote restart

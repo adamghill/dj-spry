@@ -1,6 +1,6 @@
 # 0015. Keep the cache in the project's `.dj_spry_cache/`
 
-Status: Accepted · 2026-12-13 · `3ebf27f`
+Status: Accepted · 2026-12-13 · [`3ebf27f`](https://github.com/adamghill/dj-spry/commit/3ebf27f)
 
 ## Context
 The cache (preload lists, URL memo, migrations hash) lived in `~/.cache/dj-spry/` keyed by

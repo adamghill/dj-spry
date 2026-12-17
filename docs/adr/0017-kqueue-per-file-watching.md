@@ -1,6 +1,6 @@
 # 0017. Per-file kqueue events on macOS
 
-Status: Prototype, not merged · 2026-12-13 · `4a2adf7`, branch `kqueue-watch`, draft PR #1
+Status: Prototype, not merged · 2026-12-13 · [`4a2adf7`](https://github.com/adamghill/dj-spry/commit/4a2adf7), branch [`kqueue-watch`](https://github.com/adamghill/dj-spry/tree/kqueue-watch), draft [PR #1](https://github.com/adamghill/dj-spry/pull/1)
 
 ## Context
 watchfiles yields a batch once `step` ms pass with no new event. dj-spry lowered `step` from 50
@@ -20,5 +20,5 @@ directory-level delivery. kqueue reports a write to an open file in ~0.2 ms.
 question: is ~200 lines and a second watcher thread worth it. Not tried on a real project.
 
 ## Alternatives considered
-- Vendor or rewrite watchfiles: rejected (0020).
+- Vendor or rewrite watchfiles: rejected ([0020](0020-no-rust-rewrite.md)).
 - Linux: inotify via watchfiles is already near-instant; nothing to do.
