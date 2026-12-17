@@ -1,7 +1,6 @@
 # Set up .venv with the dev group (the latest Django)
 sync:
-    uv venv --allow-existing
-    uv pip install -e . --group dev
+    uv sync
     uvx prek install
 
 # Run the tests (~60-120 s: they start real servers). e.g. `just test -k warm`
