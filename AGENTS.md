@@ -8,6 +8,8 @@ faster. Anything we can't prove safe to preload stays out of the zygote.
 Before proposing a new approach, check `docs/adr/` for rejected and deferred ideas: a Rust
 rewrite, lazy imports and overriding `runserver` have already been measured and turned down.
 
+Conventions: `../django-lib-conventions/docs/conventions.md`, plus dj-presto's layer (`../dj-presto/docs/conventions.md`), which is stricter.
+
 ## Commands
 
 ```bash
