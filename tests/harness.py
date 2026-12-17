@@ -93,7 +93,12 @@ class Server:
             cmd = [sys.executable, *self.python_flags, "manage.py", "runserver", addr]
         self.log = open(self.log_path, "w")  # noqa: SIM115 - open for the server's lifetime
         self.proc = subprocess.Popen(
-            cmd, cwd=self.project, env=env, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True
+            cmd,
+            cwd=self.project,
+            env=env,
+            stdout=self.log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:

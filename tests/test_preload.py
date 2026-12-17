@@ -36,8 +36,12 @@ def test_a_failure_raised_in_project_code_is_blamed_on_that_file(dirs):
     (proj / "broken_settings.py").write_text("X = (\n")
     (proj / "undefined_settings.py").write_text("X = undefined\n")
     (lib / "reads_settings.py").write_text("import undefined_settings\n")
-    assert preload.blame(failure("broken_settings"), roots) == os.path.realpath(proj / "broken_settings.py")
-    assert preload.blame(failure("reads_settings"), roots) == os.path.realpath(proj / "undefined_settings.py")
+    assert preload.blame(failure("broken_settings"), roots) == os.path.realpath(
+        proj / "broken_settings.py"
+    )
+    assert preload.blame(failure("reads_settings"), roots) == os.path.realpath(
+        proj / "undefined_settings.py"
+    )
 
 
 def test_a_failure_raised_in_a_library_is_not_blamed_on_the_project(dirs):
@@ -103,7 +107,9 @@ def settings_that_start_a_thread(lib, proj, monkeypatch):
     (lib / "reads_then_fails.py").write_text(reads + "raise RuntimeError\n")  # thread outlives it
     (lib / "clean_b.py").write_text("")
     (lib / "reads_settings.py").write_text(reads)
-    (lib / "swallows.py").write_text("try:\n    " + reads.replace("\n", "\n    ") + "\nexcept Exception:\n    pass\n")
+    (lib / "swallows.py").write_text(
+        "try:\n    " + reads.replace("\n", "\n    ") + "\nexcept Exception:\n    pass\n"
+    )
     (lib / "clean_c.py").write_text("")
     # like ninja: registers a URL converter, then reads settings; registering again fails
     (lib / "registry.py").write_text(
@@ -133,7 +139,13 @@ def test_settings_that_start_a_thread_cost_one_more_round_not_one_per_module(dir
     monkeypatch.setattr(preload, "probe", lambda *a, **k: rounds.append(k) or real(*a, **k))
     result = preload.probe_all(names, roots)
     assert result["ok"] == ["registry", "clean_a", "clean_b", "clean_c"]
-    assert result["needs_settings"] == ["reads_then_fails", "reads_settings", "swallows", "registers", "uses_registers"]
+    assert result["needs_settings"] == [
+        "reads_then_fails",
+        "reads_settings",
+        "swallows",
+        "registers",
+        "uses_registers",
+    ]
     assert result["threaded"] == [] and result["settings_threads"]
     assert [r["block_settings"] for r in rounds] == [False, True]
     # what to tell the developer: the settings line that started it, and whose thread it is
@@ -150,7 +162,9 @@ def test_the_message_says_what_in_settings_starts_threads(tmp_path):
         {"line": 526, "package": "opentelemetry", "name": "OtelPeriodicExportingMetricReader"},
     ]
     message = settings_threads_message(233, starts, settings, str(tmp_path))
-    assert message.startswith("config/settings.py:479, 526 start threads (opentelemetry, sentry_sdk), so 233")
+    assert message.startswith(
+        "config/settings.py:479, 526 start threads (opentelemetry, sentry_sdk), so 233"
+    )
     assert "AppConfig.ready()" in message
     # a later pass, or a native thread: no details, still a reason
     assert settings_threads_message(3, [], settings, str(tmp_path)) == (
@@ -163,7 +177,11 @@ def test_learning_stops_between_rounds_when_a_reload_is_waiting(dirs, monkeypatc
     names = settings_that_start_a_thread(lib, proj, monkeypatch)
     result = preload.probe_all(names, roots, interrupted=lambda: True)
     settled = {*result["ok"], *result["failed"], *result["threaded"], *result["needs_settings"]}
-    assert settled == {"registry", "clean_a", "reads_then_fails"}  # the rest wait for the next report
+    assert settled == {
+        "registry",
+        "clean_a",
+        "reads_then_fails",
+    }  # the rest wait for the next report
 
 
 def test_cache_is_dropped_when_the_environment_changes(tmp_path, monkeypatch):
@@ -216,7 +234,13 @@ def test_thread_counting_sees_threads_python_does_not_track():
 def test_debuggers_are_never_preloaded():
     # a debugpy forked from the zygote crashes when the server calls debugpy.listen()
     roots = ("/venv/site-packages",)
-    names = ["debugpy", "debugpy.server.api", "pydevd", "_pydevd_bundle.pydevd_comm", "django_browser_reload.views"]
+    names = [
+        "debugpy",
+        "debugpy.server.api",
+        "pydevd",
+        "_pydevd_bundle.pydevd_comm",
+        "django_browser_reload.views",
+    ]
     report = [[n, f"/venv/site-packages/{n.replace('.', '/')}.py"] for n in names]
     assert preload.candidates(report, roots, set(), preload.NEVER_PRELOAD) == []
 
@@ -274,5 +298,7 @@ def test_the_learned_cache_survives_a_rebuild_with_the_same_packages(tmp_path, m
     upgraded = preload.installed()
     assert upgraded != key
     # A git dependency at another commit, same version
-    (site / "Django-5.2.2.dist-info" / "direct_url.json").write_text('{"vcs_info": {"commit_id": "abc"}}')
+    (site / "Django-5.2.2.dist-info" / "direct_url.json").write_text(
+        '{"vcs_info": {"commit_id": "abc"}}'
+    )
     assert preload.installed() != upgraded

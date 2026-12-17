@@ -90,7 +90,9 @@ def listen_address(runserver_args):
     if ns.addrport:
         m = re.match(naiveip_re, ns.addrport)
         if m is None or not m.group(5).isdigit():
-            raise SystemExit(f'Error: "{ns.addrport}" is not a valid port number or address:port pair.')
+            raise SystemExit(
+                f'Error: "{ns.addrport}" is not a valid port number or address:port pair.'
+            )
         addr, _ipv4, _ipv6, _fqdn, port = m.groups()
         if addr and _ipv6:
             addr, ipv6 = addr[1:-1], True
@@ -129,7 +131,9 @@ class Warm:
         self.ok = False
         self.error = None
         self.threads = []  # who started the threads its ready() methods left running
-        self.touched = set()  # files the supervisor saw change since the fork; "*": too many to list
+        self.touched = (
+            set()
+        )  # files the supervisor saw change since the fork; "*": too many to list
 
     def read_ready(self):
         """Read its report; True once it is complete (it closes the pipe after writing)."""
@@ -220,7 +224,11 @@ class Zygote:
         state.write_json(
             self.state_dir,
             state.SESSION,
-            {"blamed": self.blamed, "probe_all": self.probe_all, "settings_threads": self.settings_threads},
+            {
+                "blamed": self.blamed,
+                "probe_all": self.probe_all,
+                "settings_threads": self.settings_threads,
+            },
         )
 
     def restart_without(self, name, why):
@@ -247,7 +255,10 @@ class Zygote:
         if not names and not trusted:
             return 0
         result = preload.probe_all(
-            names, self.roots, block_settings=self.settings_threads, interrupted=self.command_waiting
+            names,
+            self.roots,
+            block_settings=self.settings_threads,
+            interrupted=self.command_waiting,
         )
         if result["needs_settings"]:
             self.settings_threads = True
@@ -260,7 +271,10 @@ class Zygote:
                 result["threaded"] += result["needs_settings"]
             log(
                 settings_threads_message(
-                    len(result["needs_settings"]), result["thread_starts"], cause, self.ns.project_dir
+                    len(result["needs_settings"]),
+                    result["thread_starts"],
+                    cause,
+                    self.ns.project_dir,
                 )
             )
         result["ok"] = [*trusted, *result["ok"]]
@@ -272,7 +286,9 @@ class Zygote:
         failing = {n: c for n, c in result["blamed"].items() if n not in result["needs_settings"]}
         if failing:
             name, cause = next(iter(failing.items()))
-            log(f"not preloading {name} for now: it fails in {os.path.relpath(cause, self.ns.project_dir)}")
+            log(
+                f"not preloading {name} for now: it fails in {os.path.relpath(cause, self.ns.project_dir)}"
+            )
         if result["blamed"]:
             self.save_session()
         base = preload.thread_counts()
@@ -299,7 +315,9 @@ class Zygote:
         t = time.perf_counter()
         skip = [*self.exclude, *self.cache.bad, *self.blamed]
         cached = [n for n in self.cache.modules if not preload.excluded(n, skip)]
-        names = [n for n in preload.BASE_MODULES if n not in cached and not preload.excluded(n, skip)]
+        names = [
+            n for n in preload.BASE_MODULES if n not in cached and not preload.excluded(n, skip)
+        ]
         if self.probe_all:
             names, cached = [*cached, *names], []
         self.import_clean([n for n in names if n not in sys.modules], trusted=cached)
@@ -408,7 +426,13 @@ class Zygote:
                 os.close(fd)
             self.server_process(
                 lambda child: child.main(
-                    self.sock.fileno(), self.ns.runserver_args, self.state_dir, started, r, self.req_w, saved=saved
+                    self.sock.fileno(),
+                    self.ns.runserver_args,
+                    self.state_dir,
+                    started,
+                    r,
+                    self.req_w,
+                    saved=saved,
                 )
             )
         os.close(r)
@@ -470,7 +494,9 @@ class Zygote:
         os.set_blocking(ready_r, False)
         self.warm = Warm(pid, forked_ns, go_w, changes_w, ready_r)
 
-    def warm_server(self, child, go_r, changes_r, ready_w):  # pragma: no cover - runs in the warm server
+    def warm_server(
+        self, child, go_r, changes_r, ready_w
+    ):  # pragma: no cover - runs in the warm server
         t = time.perf_counter()
         inherited = set(sys.modules)
         # Held back until it serves, so the log reads as it would from a server started then.
@@ -482,9 +508,16 @@ class Zygote:
 
         def hook(event, args):  # files ready() methods read, not only imported modules
             # Only reads: what it writes (bytecode, a log) can't be stale.
-            if recording[0] and event == "open" and isinstance(args[0], str) and not args[0].endswith(".pyc"):
+            if (
+                recording[0]
+                and event == "open"
+                and isinstance(args[0], str)
+                and not args[0].endswith(".pyc")
+            ):
                 mode, flags = args[1], args[2]
-                if (mode is None or not set(str(mode)) & set("wax+")) and not flags & (os.O_WRONLY | os.O_RDWR):
+                if (mode is None or not set(str(mode)) & set("wax+")) and not flags & (
+                    os.O_WRONLY | os.O_RDWR
+                ):
                     opened.add(args[0])
 
         sys.addaudithook(hook)
@@ -507,9 +540,14 @@ class Zygote:
                     files.add(f)
         inside = os.path.join(self.ns.project_dir, "")
         # Not library files, even in a .venv inside the project: installs start a fresh zygote.
-        outside = tuple(os.path.join(p, "") for p in (os.path.join(self.ns.project_dir, ".dj_spry_cache"), *self.roots))
+        outside = tuple(
+            os.path.join(p, "")
+            for p in (os.path.join(self.ns.project_dir, ".dj_spry_cache"), *self.roots)
+        )
         project = {
-            r for r in (os.path.realpath(f) for f in files) if r.startswith(inside) and not r.startswith(outside)
+            r
+            for r in (os.path.realpath(f) for f in files)
+            if r.startswith(inside) and not r.startswith(outside)
         }
         # Files it looked for and didn't find (package metadata probes, optional configs):
         # a change only if they appear.
@@ -589,7 +627,11 @@ class Zygote:
         if self.warm_off:
             return "off"  # said once, when it was turned off
         if w is None:
-            why = "none set up yet" if self.warm_failed is None else f"its setup failed ({self.warm_failed})"
+            why = (
+                "none set up yet"
+                if self.warm_failed is None
+                else f"its setup failed ({self.warm_failed})"
+            )
         elif w.files is None:
             why = "it was still setting up"
         else:
@@ -644,7 +686,9 @@ class Zygote:
                 peer = conn.getpeername()[0]
                 error = state.read_json(self.state_dir, state.CHILD_ERROR) or {}
                 conn.settimeout(1)
-                conn.sendall(unavailable_response(request, peer, self.last_exit, error.get("output", "")))
+                conn.sendall(
+                    unavailable_response(request, peer, self.last_exit, error.get("output", ""))
+                )
             except OSError:
                 pass
 
@@ -693,7 +737,9 @@ class Zygote:
             sys.path.insert(0, self.ns.pythonpath)
         self.initial_preload()
         self.publish()
-        log(f"preloader ready (pid {os.getpid()}): {len(sys.modules)} modules preloaded in {self.preload_ms:.0f} ms")
+        log(
+            f"preloader ready (pid {os.getpid()}): {len(sys.modules)} modules preloaded in {self.preload_ms:.0f} ms"
+        )
         fd, buf = self.ns.cmd_fd, b""
         try:
             while True:
@@ -703,7 +749,9 @@ class Zygote:
                     log(f"server process exited (code {self.last_exit}); waiting for a change")
                 self.kill_stragglers()
                 self.close_pending(expired_only=True)
-                watch = [fd, self.req_r, *self.pending] + ([self.sock] if self.child is None else [])
+                watch = [fd, self.req_r, *self.pending] + (
+                    [self.sock] if self.child is None else []
+                )
                 if self.warm is not None and self.warm.ready_r is not None:
                     watch.append(self.warm.ready_r)
                 ready = select.select(watch, [], [], 0.25)[0]
@@ -718,7 +766,9 @@ class Zygote:
                     if w.ok:
                         self.tell_warm_threads(w.threads)
                         state.write_json(
-                            self.state_dir, state.WARM, {"pid": w.pid, "setup_ms": w.ready_ms, "files": w.files}
+                            self.state_dir,
+                            state.WARM,
+                            {"pid": w.pid, "setup_ms": w.ready_ms, "files": w.files},
                         )
                     else:
                         self.discard_warm()
@@ -813,18 +863,28 @@ def unavailable_response(request, peer, last_exit, output):
             "<style>body{font:14px/1.5 system-ui,sans-serif;margin:2em;color:#222}"
             "pre{background:#f6f6f6;padding:1em;overflow:auto;font:13px/1.45 ui-monospace,monospace}</style>"
             f"</head><body><h1 style='font-size:1.3em'>{html.escape(title)}</h1>"
-            + (f"<p style='font-size:1.15em;color:#b00020'><b>{html.escape(headline)}</b></p>" if headline else "")
+            + (
+                f"<p style='font-size:1.15em;color:#b00020'><b>{html.escape(headline)}</b></p>"
+                if headline
+                else ""
+            )
             + f"<p>{hint}</p>{detail}"
             f"{RECOVER_SCRIPT}</body></html>"
         )
         kind = b"text/html"
     else:
-        body = f"{title}\n" + (f"{headline}\n" if headline else "") + f"{hint}\n" + (f"\n{output}\n" if output else "")
+        body = (
+            f"{title}\n"
+            + (f"{headline}\n" if headline else "")
+            + f"{hint}\n"
+            + (f"\n{output}\n" if output else "")
+        )
         kind = b"text/plain"
     data = body.encode()
     return (
         b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: %s; charset=utf-8\r\nCache-Control: no-store\r\n"
-        b"Retry-After: 1\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s" % (kind, len(data), data)
+        b"Retry-After: 1\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
+        % (kind, len(data), data)
     )
 
 

@@ -16,7 +16,9 @@ def test_runserver_arguments_pass_through():
 
 
 def test_own_options_are_taken_out():
-    own, rest = split_args(["--watch", "../.env.shared", "8001", "--watch=conf", "--exclude", "x", "--no-preload"])
+    own, rest = split_args(
+        ["--watch", "../.env.shared", "8001", "--watch=conf", "--exclude", "x", "--no-preload"]
+    )
     assert own == ["--watch=../.env.shared", "--watch=conf", "--exclude=x", "--no-preload"]
     assert rest == ["8001"]
 

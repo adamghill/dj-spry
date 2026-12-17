@@ -35,9 +35,20 @@ def bench(mode, rounds, tmp):
         time.sleep(3)  # let dj-spry learn its preloads; let stock settle
         out = []
         for i in range(rounds):
-            out.append(timed_edit(server, views, f'MESSAGE = "v{i + 1}"', f'MESSAGE = "v{i + 2}"', "/", f"v{i + 2}"))
+            out.append(
+                timed_edit(
+                    server,
+                    views,
+                    f'MESSAGE = "v{i + 1}"',
+                    f'MESSAGE = "v{i + 2}"',
+                    "/",
+                    f"v{i + 2}",
+                )
+            )
             time.sleep(1.2)  # well apart, so each edit is its own reload
-        s = timed_edit(server, settings, 'GREETING = "hello"', 'GREETING = "bonjour"', "/greeting/", "bonjour")
+        s = timed_edit(
+            server, settings, 'GREETING = "hello"', 'GREETING = "bonjour"', "/greeting/", "bonjour"
+        )
     return out, s
 
 
@@ -48,7 +59,9 @@ def main():
     ns = ap.parse_args()
     if os.environ.get("PYTHONDONTWRITEBYTECODE"):
         print("note: PYTHONDONTWRITEBYTECODE is set; the servers run without it")
-    print(f"{'server':18s} {'view edit: median':>18s} {'min':>7s} {'max':>7s}   {'settings edit':>13s}")
+    print(
+        f"{'server':18s} {'view edit: median':>18s} {'min':>7s} {'max':>7s}   {'settings edit':>13s}"
+    )
     with tempfile.TemporaryDirectory() as tmp:
         for mode in ns.modes:
             out, s = bench(mode, ns.rounds, tmp)

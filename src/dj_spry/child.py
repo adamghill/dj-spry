@@ -84,7 +84,8 @@ def tracking_handler(base):
                 super().handle_one_request()
             finally:
                 self.server.busy(self.request, False)
-                # After the response: URL patterns are normalized by the first request that reverses one.
+                # After the response: URL patterns are normalized by the first request that
+                # reverses one.
                 speedups.save_url_memo()
                 report_new_modules()
 
@@ -156,7 +157,9 @@ def inherited_server_cls(base, fd, state_dir=None):
             # Stop accepting (connections wait in the backlog for the next child), then
             # finish the requests in progress. Never interrupt an accept() under way: the
             # connection it took would be lost.
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the zygote SIGKILLs a drain that overruns
+            signal.signal(
+                signal.SIGTERM, signal.SIG_IGN
+            )  # the zygote SIGKILLs a drain that overruns
             self._stopping = True
             if not self._handling:
                 raise _Stop
@@ -211,9 +214,14 @@ class Reloader(autoreload.BaseReloader):
         yield
 
     def watched(self):
-        """What receivers asked to watch: as registered (receivers compare paths) and as real paths."""
+        """What receivers asked to watch.
+
+        As registered (receivers compare paths) and as real paths.
+        """
         return {
-            "globs": [[str(d), os.path.realpath(d), sorted(g)] for d, g in self.directory_globs.items()],
+            "globs": [
+                [str(d), os.path.realpath(d), sorted(g)] for d, g in self.directory_globs.items()
+            ],
             "files": [[str(f), os.path.realpath(f)] for f in self.extra_files],
         }
 
@@ -239,7 +247,10 @@ def listen(changes_fd):
     threading.Thread(target=run, name="dj-spry-changes", daemon=True).start()
 
 
-_reported = {"count": None, "again": None}  # len(sys.modules) when last reported; how to report again
+_reported = {
+    "count": None,
+    "again": None,
+}  # len(sys.modules) when last reported; how to report again
 _report_lock = threading.Lock()
 
 
@@ -352,7 +363,15 @@ def drop_dead_connections():
 
 
 def serve(
-    prepared, sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None, saved=None, ahead_ms=None
+    prepared,
+    sock_fd,
+    runserver_args,
+    state_dir,
+    started,
+    changes_fd=None,
+    request_fd=None,
+    saved=None,
+    ahead_ms=None,
 ):
     inherited, cmd = prepared
     drop_dead_connections()

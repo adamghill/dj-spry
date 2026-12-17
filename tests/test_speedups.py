@@ -89,7 +89,9 @@ def test_cache_goes_in_the_project(tmp_path):
     assert (tmp_path / CACHE_DIR / "CACHEDIR.TAG").exists()
 
 
-@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes to read-only dirs")
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes to read-only dirs"
+)
 def test_cache_falls_back_to_the_home_cache_when_the_project_is_read_only(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "home-cache"))
     project = tmp_path / "proj"
@@ -102,7 +104,9 @@ def test_cache_falls_back_to_the_home_cache_when_the_project_is_read_only(tmp_pa
         project.chmod(0o755)
     assert path.startswith(str(tmp_path / "home-cache" / "dj-spry") + os.sep)
     assert json.loads(Path(path).read_text()) == {"a": 1}
-    assert not (tmp_path / "home-cache" / "dj-spry" / ".gitignore").exists()  # markers only in projects
+    assert not (
+        tmp_path / "home-cache" / "dj-spry" / ".gitignore"
+    ).exists()  # markers only in projects
     assert not (project / CACHE_DIR).exists()
 
 
@@ -124,7 +128,9 @@ def run_migration_check(project_dir, **options):
     return out.getvalue(), cache.skipped, len(calls)
 
 
-def test_the_migrations_warning_is_replayed_exactly_and_never_in_other_colors(tmp_path, monkeypatch):
+def test_the_migrations_warning_is_replayed_exactly_and_never_in_other_colors(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(speedups, "migration_key", lambda: "same inputs")
     plain = run_migration_check(str(tmp_path), no_color=True)
     assert plain[1:] == (False, 1) and "unapplied" in plain[0]

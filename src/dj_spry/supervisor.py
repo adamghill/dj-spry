@@ -31,7 +31,9 @@ from pathlib import PurePosixPath
 from dj_spry import interpreter_flags, preload, state
 
 WATCH_STEP_MS = 5
-OBJC_ADDED = "DJ_SPRY_SET_OBJC_FORK_SAFETY"  # dj-spry, not the user, set OBJC_DISABLE_INITIALIZE_FORK_SAFETY
+OBJC_ADDED = (
+    "DJ_SPRY_SET_OBJC_FORK_SAFETY"  # dj-spry, not the user, set OBJC_DISABLE_INITIALIZE_FORK_SAFETY
+)
 TOUCHED_MAX = 500  # more changed files than this in one go (a git checkout): "*" instead of a list
 PACKAGES_SETTLE_SECONDS = 1.0  # site-packages unchanged this long: the install is done
 # Library files outside the project are stat-polled this often (stock polls every second), and
@@ -68,12 +70,19 @@ def glob_match(rel, pattern):
 
 
 def segments_match(parts, pats):
-    """``glob_match`` before Python 3.13: ``**`` is any number of segments, else fnmatch per segment."""
+    """``glob_match`` before Python 3.13.
+
+    ``**`` is any number of segments, else fnmatch per segment.
+    """
     if not pats:
         return not parts
     if pats[0] == "**":
         return any(segments_match(parts[i:], pats[1:]) for i in range(len(parts) + 1))
-    return bool(parts) and fnmatch.fnmatchcase(parts[0], pats[0]) and segments_match(parts[1:], pats[1:])
+    return (
+        bool(parts)
+        and fnmatch.fnmatchcase(parts[0], pats[0])
+        and segments_match(parts[1:], pats[1:])
+    )
 
 
 def watched_as(path, watch):
@@ -115,7 +124,11 @@ def editable_roots(project_dir, path=None):
             continue
         root = os.path.realpath(urllib.request.url2pathname(urllib.parse.urlparse(url).path))
         # Not the project, part of it, or a folder holding it: the project is watched already.
-        if os.path.isdir(root) and not under_any(root, [project_dir]) and not under_any(project_dir, [root]):
+        if (
+            os.path.isdir(root)
+            and not under_any(root, [project_dir])
+            and not under_any(project_dir, [root])
+        ):
             roots.add(root)
     return sorted(roots)
 
@@ -271,12 +284,16 @@ class Watcher:
     polling. Library files outside the project (site-packages) are stat-polled.
     """
 
-    def __init__(self, project_dir, external_files, extra=(), state_dir=None, editable=(), loaded_at=None):
+    def __init__(
+        self, project_dir, external_files, extra=(), state_dir=None, editable=(), loaded_at=None
+    ):
         self.project_dir = project_dir
         # When the serving server was forked (time.time()), or None: a library file first polled
         # after that may have changed since that server loaded it.
         self.loaded_at = loaded_at or (lambda: None)
-        self.editable = list(editable)  # editable installs' source folders: OS events, like the project
+        self.editable = list(
+            editable
+        )  # editable installs' source folders: OS events, like the project
         # dj-spry's own files, written while serving, are never changes
         self.own = [os.path.realpath(state_dir)] if state_dir else []
         self.external_files = external_files  # callable -> iterable of paths
@@ -320,7 +337,9 @@ class Watcher:
 
     def _project_files(self):
         for root, dirs, files in os.walk(self.project_dir):
-            dirs[:] = [d for d in dirs if d not in IGNORED_DIRS and os.path.join(root, d) not in self.own]
+            dirs[:] = [
+                d for d in dirs if d not in IGNORED_DIRS and os.path.join(root, d) not in self.own
+            ]
             for f in files:
                 yield os.path.realpath(os.path.join(root, f))
 
@@ -439,7 +458,10 @@ class Supervisor:
         if env != self.packages:
             self.packages, self.packages_changed_at = env, now  # wait for the install to finish
             return
-        if self.packages_changed_at is not None and now - self.packages_changed_at >= PACKAGES_SETTLE_SECONDS:
+        if (
+            self.packages_changed_at is not None
+            and now - self.packages_changed_at >= PACKAGES_SETTLE_SECONDS
+        ):
             self.packages_changed_at = None
             log("installed packages changed, reloading (starting a new preloader)")
             self.restart_zygote(ts, fresh=True)
@@ -448,8 +470,22 @@ class Supervisor:
 
     def start_zygote(self):
         r, w = os.pipe()
-        args = [sys.executable, *interpreter_flags(), "-m", "dj_spry.zygote", "--project-dir", self.project_dir]
-        args += ["--state-dir", self.state_dir, "--cmd-fd", str(r), "--sock-fd", str(self.sock.fileno())]
+        args = [
+            sys.executable,
+            *interpreter_flags(),
+            "-m",
+            "dj_spry.zygote",
+            "--project-dir",
+            self.project_dir,
+        ]
+        args += [
+            "--state-dir",
+            self.state_dir,
+            "--cmd-fd",
+            str(r),
+            "--sock-fd",
+            str(self.sock.fileno()),
+        ]
         args += ["--argv0", self.argv0]
         args += ["--no-preload"] if self.no_preload else []
         args += [f"--pythonpath={self.pythonpath}"] if self.pythonpath else []
@@ -590,7 +626,9 @@ class Supervisor:
             # Saved with nothing changed. While the server is down, any save retries, as in stock.
             action, path = decide(relevant)
             if action is not None:
-                shown = os.path.relpath(path if isinstance(path, str) else path[0], self.project_dir)
+                shown = os.path.relpath(
+                    path if isinstance(path, str) else path[0], self.project_dir
+                )
                 log(f"{shown} saved unchanged; not reloading")
             return
         paths = changed if ready else relevant
@@ -619,13 +657,18 @@ class Supervisor:
             self.watch,
             state_dir=self.state_dir,
             editable=self.editable,
-            loaded_at=lambda: (state.read_json(self.state_dir, state.CHILD_PID) or {}).get("started"),
+            loaded_at=lambda: (state.read_json(self.state_dir, state.CHILD_PID) or {}).get(
+                "started"
+            ),
         )
         log(f"watching {self.project_dir} with {watcher.kind}")
         if self.editable:
             log("also watching editable installs: " + ", ".join(self.editable))
         if self.watch:
-            log("also watching " + ", ".join(os.path.relpath(w, self.project_dir) for w in self.watch))
+            log(
+                "also watching "
+                + ", ".join(os.path.relpath(w, self.project_dir) for w in self.watch)
+            )
         started = time.time()
         self.start_zygote()
         self.send(f"fork {started}")  # timed from here: "ready N ms after starting"
@@ -644,10 +687,14 @@ def main(argv=None):
         prog="python -m dj_spry",
         description="Django dev server that forks each reload from a process with the framework already imported.",
     )
-    p.add_argument("--project-dir", default=os.getcwd(), help="directory containing manage.py (default: cwd)")
+    p.add_argument(
+        "--project-dir", default=os.getcwd(), help="directory containing manage.py (default: cwd)"
+    )
     p.add_argument("--state-dir", help="where processes exchange state (default: a temp dir)")
     p.add_argument("--no-preload", action="store_true", help="fork from a bare interpreter")
-    p.add_argument("--exclude", action="append", default=[], help="module (and submodules) never to preload")
+    p.add_argument(
+        "--exclude", action="append", default=[], help="module (and submodules) never to preload"
+    )
     p.add_argument(
         "--watch",
         action="append",
@@ -656,7 +703,9 @@ def main(argv=None):
         help="file or directory whose changes restart the server and zygote (.env and .env.* always do)",
     )
     p.add_argument("--argv0", default="manage.py", help=argparse.SUPPRESS)
-    p.add_argument("runserver_args", nargs=argparse.REMAINDER, help="arguments for runserver, after --")
+    p.add_argument(
+        "runserver_args", nargs=argparse.REMAINDER, help="arguments for runserver, after --"
+    )
     ns = p.parse_args(sys.argv[1:] if argv is None else argv)
     args = ns.runserver_args[1:] if ns.runserver_args[:1] == ["--"] else ns.runserver_args
     project_dir = os.path.realpath(ns.project_dir)
@@ -665,7 +714,11 @@ def main(argv=None):
     if not hasattr(os, "fork"):
         log("os.fork() is not available here; running the stock runserver")
         code = "from django.core.management import execute_from_command_line as e; import sys; e(sys.argv)"
-        raise SystemExit(subprocess.call([sys.executable, "-c", code, "runserver", *args], cwd=project_dir))  # noqa: S603 - this interpreter
+        raise SystemExit(
+            subprocess.call(  # noqa: S603 - this interpreter
+                [sys.executable, "-c", code, "runserver", *args], cwd=project_dir
+            )
+        )
     from dj_spry.zygote import bind, listen_address
 
     addr, port, ipv6, pythonpath = listen_address(args)

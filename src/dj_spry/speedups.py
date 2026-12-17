@@ -40,14 +40,17 @@ def cache_path(project_dir, name):
     if os.access(project_dir, os.W_OK):
         return os.path.join(project_dir, CACHE_DIR, f"{exe}{name}")
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    key = hashlib.sha1(f"{os.path.realpath(project_dir)}|{sys.executable}".encode(), usedforsecurity=False).hexdigest()[
-        :16
-    ]
+    key = hashlib.sha1(
+        f"{os.path.realpath(project_dir)}|{sys.executable}".encode(), usedforsecurity=False
+    ).hexdigest()[:16]
     return os.path.join(base, "dj-spry", f"{key}{name}")
 
 
 def _prepare(directory):
-    """Create the cache directory; in a project, its markers first, so git never sees a cache file."""
+    """Create the cache directory.
+
+    In a project, its markers first, so git never sees a cache file.
+    """
     os.makedirs(directory, exist_ok=True)
     if os.path.basename(directory) != CACHE_DIR:
         return
@@ -125,7 +128,9 @@ def install_url_memo(project_dir):
     from django.urls import resolvers
     from django.utils import regex_helper
 
-    url_memo = UrlMemo(cache_path(project_dir, "-urls.json"), regex_helper.normalize, django.__version__)
+    url_memo = UrlMemo(
+        cache_path(project_dir, "-urls.json"), regex_helper.normalize, django.__version__
+    )
     regex_helper.normalize = url_memo  # ty: ignore[invalid-assignment] - a monkeypatch
     resolvers.normalize = url_memo  # ty: ignore[invalid-assignment] - resolvers imported the name
     return url_memo
@@ -152,7 +157,10 @@ def migration_key():
         [str(db.get(k)) for k in ("ENGINE", "NAME", "HOST", "PORT")],
         list(settings.INSTALLED_APPS),
         str(getattr(settings, "AUTH_USER_MODEL", "")),
-        sorted((str(k), str(v)) for k, v in (getattr(settings, "MIGRATION_MODULES", None) or {}).items()),
+        sorted(
+            (str(k), str(v))
+            for k, v in (getattr(settings, "MIGRATION_MODULES", None) or {}).items()
+        ),
     ]
     h.update(json.dumps(parts).encode())
     for app in apps.get_app_configs():
@@ -209,7 +217,11 @@ class MigrationCheckCache:
                 # Escape codes are part of what was printed: never replay them to a plain terminal.
                 key = f"{key}:{'color' if cmd.style.NOTICE('x') != 'x' else 'plain'}"
             saved = _read_json(self.path) or {}
-            if key is not None and saved.get("key") == key and isinstance(saved.get("writes"), list):
+            if (
+                key is not None
+                and saved.get("key") == key
+                and isinstance(saved.get("writes"), list)
+            ):
                 self.skipped = True
                 for args, kwargs in saved["writes"]:
                     cmd.stdout.write(*args, **kwargs)

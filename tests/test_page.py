@@ -47,5 +47,7 @@ def test_no_output_falls_back_to_the_terminal_hint():
 
 def test_content_length_matches():
     head, body = split(unavailable_response(BROWSER, "127.0.0.1", 1, "é" + ERROR))
-    length = int(next(h.split(": ")[1] for h in head.split("\r\n") if h.startswith("Content-Length")))
+    length = int(
+        next(h.split(": ")[1] for h in head.split("\r\n") if h.startswith("Content-Length"))
+    )
     assert length == len(body.encode())

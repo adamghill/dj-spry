@@ -70,7 +70,10 @@ def test_globs_match_like_path_glob():
     }
     for (rel, pattern), expected in cases.items():
         assert glob_match(rel, pattern) is expected, (rel, pattern)
-        assert segments_match(rel.split("/"), pattern.split("/")) is expected, (rel, pattern)  # Python < 3.13
+        assert segments_match(rel.split("/"), pattern.split("/")) is expected, (
+            rel,
+            pattern,
+        )  # Python < 3.13
 
 
 def test_template_and_module_restart_the_child():
@@ -133,7 +136,10 @@ def test_watch_paths_restart_the_zygote():
     assert decide(["/etc/app/config.yaml"], extra=extra) == ("zygote", "/etc/app/config.yaml")
     assert decide(["/srv/conf/a/b.toml"], extra=extra) == ("zygote", "/srv/conf/a/b.toml")
     assert decide(["/srv/conference.toml"], extra=extra) == (None, None)
-    assert decide([f"{P}/config.yaml"], extra=[f"{P}/config.yaml"]) == ("zygote", f"{P}/config.yaml")
+    assert decide([f"{P}/config.yaml"], extra=[f"{P}/config.yaml"]) == (
+        "zygote",
+        f"{P}/config.yaml",
+    )
 
 
 def test_drop_bytecode_removes_every_level_of_that_module_only(tmp_path):
@@ -147,7 +153,9 @@ def test_drop_bytecode_removes_every_level_of_that_module_only(tmp_path):
         for level in (0, 1):
             py_compile.compile(
                 str(tmp_path / f"{name}.py"),
-                cfile=importlib.util.cache_from_source(str(tmp_path / f"{name}.py"), optimization=level or ""),
+                cfile=importlib.util.cache_from_source(
+                    str(tmp_path / f"{name}.py"), optimization=level or ""
+                ),
                 optimize=level,
             )
     drop_bytecode(str(tmp_path / "views.py"))
@@ -270,7 +278,9 @@ def test_editable_roots_come_from_direct_url_json_outside_the_project(tmp_path):
     dist("pinned", json.dumps({"url": (tmp_path / "lib").as_uri(), "dir_info": {}}))  # not editable
     dist("broken", "{not json")
     dist("plain", None)
-    assert editable_roots(os.path.realpath(proj), path=[str(site)]) == [os.path.realpath(tmp_path / "lib")]
+    assert editable_roots(os.path.realpath(proj), path=[str(site)]) == [
+        os.path.realpath(tmp_path / "lib")
+    ]
 
 
 def test_only_files_that_could_reload_something_are_read(tmp_path, monkeypatch):
@@ -286,7 +296,9 @@ def test_only_files_that_could_reload_something_are_read(tmp_path, monkeypatch):
     db.write_bytes(b"x" * 1000)
     views, db = os.path.realpath(views), os.path.realpath(db)
     state.write_json(str(state_dir), state.CHILD_PID, {"pid": 1, "started": 0})
-    state.write_json(str(state_dir), state.CHILD_REPORT, {"pid": 1, "modules": [["views", views]], "watch": {}})
+    state.write_json(
+        str(state_dir), state.CHILD_REPORT, {"pid": 1, "modules": [["views", views]], "watch": {}}
+    )
     read = []
     monkeypatch.setattr(supervisor, "digest", lambda p: read.append(p))
     sup = supervisor.Supervisor(os.path.realpath(project), str(state_dir), [], sock=None)

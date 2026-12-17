@@ -74,13 +74,19 @@ NEVER_PRELOAD = [
 
 def library_roots():
     paths = sysconfig.get_paths()
-    roots = {os.path.realpath(paths[k]) for k in ("stdlib", "platstdlib", "purelib", "platlib") if paths.get(k)}
+    roots = {
+        os.path.realpath(paths[k])
+        for k in ("stdlib", "platstdlib", "purelib", "platlib")
+        if paths.get(k)
+    }
     return tuple(sorted(roots))
 
 
 def site_roots():
     paths = sysconfig.get_paths()
-    return tuple(sorted({os.path.realpath(paths[k]) for k in ("purelib", "platlib") if paths.get(k)}))
+    return tuple(
+        sorted({os.path.realpath(paths[k]) for k in ("purelib", "platlib") if paths.get(k)})
+    )
 
 
 _mach = None
@@ -311,19 +317,35 @@ def probe_all(names, roots, timeout=60.0, block_settings=False, interrupted=lamb
     ``interrupted()`` is checked between rounds: a reload waiting beats learning, and the
     names left unsettled are tried again next time.
     """
-    total = {"ok": [], "failed": [], "threaded": [], "blamed": {}, "needs_settings": [], "thread_starts": []}
+    total = {
+        "ok": [],
+        "failed": [],
+        "threaded": [],
+        "blamed": {},
+        "needs_settings": [],
+        "thread_starts": [],
+    }
     total["settings_threads"] = block_settings
     left = list(names)
     while left:
-        result = probe(left, roots, timeout, ready=total["ok"], block_settings=total["settings_threads"])
+        result = probe(
+            left, roots, timeout, ready=total["ok"], block_settings=total["settings_threads"]
+        )
         for key in ("ok", "failed", "threaded", "needs_settings"):
             total[key] += result.get(key, [])
         total["blamed"].update(result["blamed"])
         total["thread_starts"] += result.get("thread_starts", [])
-        total["settings_threads"] = total["settings_threads"] or result.get("settings_threads", False)
+        total["settings_threads"] = total["settings_threads"] or result.get(
+            "settings_threads", False
+        )
         if not result["threaded"] and not result.get("settings_threads_found"):
             break
-        done = {*result["ok"], *result["failed"], *result["threaded"], *result.get("needs_settings", [])}
+        done = {
+            *result["ok"],
+            *result["failed"],
+            *result["threaded"],
+            *result.get("needs_settings", []),
+        }
         left = [n for n in left if n not in done]
         if interrupted():
             break

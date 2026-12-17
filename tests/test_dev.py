@@ -41,7 +41,10 @@ def wait_learned(server, timeout=20):
     """Until the zygote has preloaded what the first server child imported."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if any(p.endswith(os.path.join("ninja", "__init__.py")) for p in server.zygote().get("pinned", [])):
+        if any(
+            p.endswith(os.path.join("ninja", "__init__.py"))
+            for p in server.zygote().get("pinned", [])
+        ):
             return
         time.sleep(0.05)
     raise AssertionError(f"zygote never learned the library modules:\n{server.output()}")
@@ -59,14 +62,20 @@ def test_serves_the_project(server):
     assert get(server.port, "/") == (200, "v1")
     assert get(server.port, "/drf/")[0] == 200
     assert get(server.port, "/api/ping")[1] == '{"pong": true}'
-    assert "development server at http://" in server.output()  # stock runserver ran (6.1 adds "WSGI")
+    assert (
+        "development server at http://" in server.output()
+    )  # stock runserver ran (6.1 adds "WSGI")
 
 
 def test_runserver_output_and_env_match_stock(server, project):
     out = server.output()
     assert "System check identified no issues" in out
     # stock serves from the reloader's inner process, which sees RUN_MAIN
-    edit(project / "shop/views.py", "return HttpResponse(MESSAGE)", 'return HttpResponse(os.environ.get("RUN_MAIN"))')
+    edit(
+        project / "shop/views.py",
+        "return HttpResponse(MESSAGE)",
+        'return HttpResponse(os.environ.get("RUN_MAIN"))',
+    )
     wait_for(server.port, "/", lambda s, b: b == "true")
 
 
@@ -114,14 +123,19 @@ def test_syntax_error_answers_503_then_recovers(server, project):
 def test_error_in_a_module_imported_later_is_watched(server, project):
     # break urls.py's import of a new module; fixing the *new* module must reload
     (project / "shop/extra.py").write_text("VALUE = (\n")
-    edit(project / "example_project/urls.py", "from shop import views", "from shop import views, extra")
+    edit(
+        project / "example_project/urls.py",
+        "from shop import views",
+        "from shop import views, extra",
+    )
     wait_for(server.port, "/", lambda s, b: s == 503)
     (project / "shop/extra.py").write_text("VALUE = 1\n")
     wait_for(server.port, "/", lambda s, b: s == 200 and b == "v1")
 
 
 def test_a_module_first_imported_by_a_request_reloads_when_edited(project):
-    # An import inside a view runs on the first request, not at startup; stock watches it once imported.
+    # An import inside a view runs on the first request, not at startup; stock watches it once
+    # imported.
     (project / "shop/lazy.py").write_text('VALUE = "lazy1"\n')
     edit(
         project / "shop/views.py",
@@ -202,7 +216,9 @@ def test_child_exits_when_the_zygote_dies(server):
     while alive(child_pid) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not alive(child_pid)  # not an orphan serving old code
-    wait_for(server.port, "/", lambda s, b: s == 200 and b == "v1")  # the supervisor started another
+    wait_for(
+        server.port, "/", lambda s, b: s == 200 and b == "v1"
+    )  # the supervisor started another
     assert int(pid(server)) != child_pid
 
 
@@ -227,7 +243,9 @@ def test_broken_settings_do_not_keep_libraries_out_for_good(server, project):
     wait_learned(server)  # ninja is preloaded again
     (cache,) = glob.glob(os.path.join(server.cache_dir, "[0-9a-f]" * 16 + ".json"))
     with open(cache) as f:
-        assert not [m for m in json.load(f)["bad"] if m.split(".")[0] in ("ninja", "rest_framework")]
+        assert not [
+            m for m in json.load(f)["bad"] if m.split(".")[0] in ("ninja", "rest_framework")
+        ]
 
 
 class Events:
@@ -251,16 +269,21 @@ class Events:
 
 
 @pytest.mark.parametrize(
-    ("path", "old", "new"), [("static/site.css", "black", "red"), ("templates/page.html", "one", "two")]
+    ("path", "old", "new"),
+    [("static/site.css", "black", "red"), ("templates/page.html", "one", "two")],
 )
-def test_static_and_template_edits_tell_the_browser_without_a_restart(server, project, path, old, new):
+def test_static_and_template_edits_tell_the_browser_without_a_restart(
+    server, project, path, old, new
+):
     before = pid(server)
     events = Events(server.port)
     try:
         assert events.next()["type"] == "ping"
         edit(project / path, old, new)
         deadline = time.monotonic() + 5
-        while (message := events.next()) and message["type"] == "ping" and time.monotonic() < deadline:
+        while (
+            (message := events.next()) and message["type"] == "ping" and time.monotonic() < deadline
+        ):
             pass
         assert message == {"type": "reload"}  # sent by browser-reload's file_changed receiver
     finally:
@@ -348,7 +371,9 @@ def test_migration_check_is_skipped_only_while_nothing_changed(project):
         assert s.output().count(two) == 1
         assert reload_view(s, project, 4)["migration_check_skipped"] is True
         assert s.output().count(two) == 2  # replayed
-        manage(project, "migrate", "shop", "0001")  # as from another terminal: only the database changes
+        manage(
+            project, "migrate", "shop", "0001"
+        )  # as from another terminal: only the database changes
         assert reload_view(s, project, 5)["migration_check_skipped"] is False
         assert reload_view(s, project, 6)["migration_check_skipped"] is True
         assert s.output().count(one) == 2
@@ -373,7 +398,11 @@ def test_installing_a_package_starts_a_fresh_zygote(project, tmp_path):
             "\n\ndef probe(request):\n    try:\n        import djdev_pth_probe\n    except ImportError:\n"
             "        return HttpResponse('missing')\n    return HttpResponse(djdev_pth_probe.VALUE)\n"
         )
-    edit(project / "example_project/urls.py", "urlpatterns = [", 'urlpatterns = [\n    path("probe/", views.probe),')
+    edit(
+        project / "example_project/urls.py",
+        "urlpatterns = [",
+        'urlpatterns = [\n    path("probe/", views.probe),',
+    )
     pth = Path(sysconfig.get_paths()["purelib"]) / "zz_djdev_test_probe.pth"
     try:
         with Server(project) as s:
@@ -432,7 +461,9 @@ def test_code_outside_the_project_reloads_like_stock(project, tmp_path, monkeypa
     info = site / "edpkg-1.0.dist-info"
     info.mkdir(parents=True)
     (info / "METADATA").write_text("Metadata-Version: 2.1\nName: edpkg\nVersion: 1.0\n")
-    (info / "direct_url.json").write_text(json.dumps({"url": edlib.as_uri(), "dir_info": {"editable": True}}))
+    (info / "direct_url.json").write_text(
+        json.dumps({"url": edlib.as_uri(), "dir_info": {"editable": True}})
+    )
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, (site, edlib, plainlib))))
     edit(
         project / "shop/views.py",
@@ -446,7 +477,9 @@ def test_code_outside_the_project_reloads_like_stock(project, tmp_path, monkeypa
     )
     with Server(project) as s:
         assert get(s.port, "/") == (200, "ed1plain1")
-        listed = [line for line in s.output().splitlines() if "also watching editable installs:" in line]
+        listed = [
+            line for line in s.output().splitlines() if "also watching editable installs:" in line
+        ]
         assert listed and os.path.realpath(edlib) in listed[0]
         (edlib / "edpkg/__init__.py").write_text('VALUE = "ed2"\n')
         wait_for(s.port, "/", lambda st, b: b == "ed2plain1")
@@ -457,7 +490,11 @@ def test_code_outside_the_project_reloads_like_stock(project, tmp_path, monkeypa
 def test_cache_lives_in_the_project_and_is_never_committed(server, project):
     wait_learned(server)
     cache = project / ".dj_spry_cache"
-    assert (cache / "CACHEDIR.TAG").read_text().startswith("Signature: 8a477f597d28d172789f06886806bc55")
+    assert (
+        (cache / "CACHEDIR.TAG")
+        .read_text()
+        .startswith("Signature: 8a477f597d28d172789f06886806bc55")
+    )
     assert glob.glob(str(cache / "*.json"))
     assert not (project / ".cache-home").exists()  # the fallback wasn't used
     subprocess.run(["git", "init", "-q"], cwd=project, check=True)
@@ -519,7 +556,9 @@ def test_a_library_that_ran_a_thread_at_import_can_be_preloaded(project):
             "    return HttpResponse(zz_djspry_transient_thread.VALUE)\n"
         )
     edit(
-        project / "example_project/urls.py", "urlpatterns = [", 'urlpatterns = [\n    path("proxies/", views.proxies),'
+        project / "example_project/urls.py",
+        "urlpatterns = [",
+        'urlpatterns = [\n    path("proxies/", views.proxies),',
     )
     try:
         with Server(project) as s:
@@ -538,7 +577,10 @@ def test_a_library_that_ran_a_thread_at_import_can_be_preloaded(project):
 def test_a_save_that_changes_nothing_does_not_reload(server, project):
     wait_learned(server)  # the server has reported; its files are hashed
     before, zygote = pid(server), server.zygote()["pid"]
-    for f in (project / "shop/views.py", project / "example_project/settings.py"):  # child, preloader
+    for f in (
+        project / "shop/views.py",
+        project / "example_project/settings.py",
+    ):  # child, preloader
         f.write_text(f.read_text())
         deadline = time.monotonic() + 2
         while f"{f.name} saved unchanged" not in server.output():
@@ -549,7 +591,9 @@ def test_a_save_that_changes_nothing_does_not_reload(server, project):
     wait_for(server.port, "/", lambda s, b: b == "v2")
 
 
-def test_a_first_save_of_dotenv_or_watch_files_that_changes_nothing_does_not_restart(project, tmp_path):
+def test_a_first_save_of_dotenv_or_watch_files_that_changes_nothing_does_not_restart(
+    project, tmp_path
+):
     # These restart the preloader (about a second), so they are hashed at startup.
     (project / ".env").write_text("A=1\n")
     shared = tmp_path / "shared" / "app.cfg"
@@ -604,9 +648,15 @@ def test_settings_that_start_a_thread_keep_their_readers_out_until_they_change(p
         wait_for(s.port, "/", lambda st, b: b == "v2")
         pinned = s.zygote()["pinned"]
         assert str(settings.resolve()) in pinned  # a change to them tries again
-        assert not any(p.endswith(os.path.join("ninja", "conf.py")) for p in pinned)  # reads settings
+        assert not any(
+            p.endswith(os.path.join("ninja", "conf.py")) for p in pinned
+        )  # reads settings
         # Without the thread, a fresh zygote preloads them.
-        edit(settings, "_t.Thread(target=lambda: _time.sleep(10**6), daemon=True).start()  # THREAD", "")
+        edit(
+            settings,
+            "_t.Thread(target=lambda: _time.sleep(10**6), daemon=True).start()  # THREAD",
+            "",
+        )
         wait_learned(s)
 
 
@@ -615,7 +665,9 @@ def test_settings_that_start_a_thread_keep_their_readers_out_until_they_change(p
     [
         pytest.param(
             "stock",
-            marks=pytest.mark.skipif(django.VERSION < (6, 0), reason="stock's reloader passes -u on from Django 6.0"),
+            marks=pytest.mark.skipif(
+                django.VERSION < (6, 0), reason="stock's reloader passes -u on from Django 6.0"
+            ),
         ),
         "manage.py dev",
     ],
@@ -624,8 +676,14 @@ def test_python_u_makes_a_print_in_a_view_show_at_once(project, mode):
     # `python -u manage.py runserver` behind a pipe (concurrently, honcho, a log file): a
     # print() reaches it at once. The processes dj-spry starts must keep the flag.
     with open(project / "shop/views.py", "a") as f:
-        f.write('\n\ndef noisy(request):\n    print("PRINTED IN VIEW")\n    return HttpResponse("ok")\n')
-    edit(project / "example_project/urls.py", "urlpatterns = [", 'urlpatterns = [\n    path("noisy/", views.noisy),')
+        f.write(
+            '\n\ndef noisy(request):\n    print("PRINTED IN VIEW")\n    return HttpResponse("ok")\n'
+        )
+    edit(
+        project / "example_project/urls.py",
+        "urlpatterns = [",
+        'urlpatterns = [\n    path("noisy/", views.noisy),',
+    )
     with Server(project, mode=mode, python_flags=["-u"], unbuffered_env=False) as s:
         assert get(s.port, "/noisy/") == (200, "ok")
         deadline = time.monotonic() + 2
@@ -679,7 +737,11 @@ def test_a_runserver_with_its_own_server_stops_with_a_clear_message(project):
         "class OwnServer:\n    pass\n\n\n"
         "class Command(Base):\n    server_cls = OwnServer\n"
     )
-    edit(project / "example_project/settings.py", "INSTALLED_APPS = [", 'INSTALLED_APPS = [\n    "ownserver",')
+    edit(
+        project / "example_project/settings.py",
+        "INSTALLED_APPS = [",
+        'INSTALLED_APPS = [\n    "ownserver",',
+    )
     s = Server(project)
     try:
         with pytest.raises(AssertionError, match="server exited with 1"):
@@ -800,7 +862,9 @@ def ppid(p):
 def test_attaching_debugpy_survives_reloads(tmp_path, monkeypatch):
     # the README's attach snippet: a debugpy forked from the zygote crashes in listen()
     pytest.importorskip("debugpy")
-    monkeypatch.setenv("DJ_SPRY_WARM", "0")  # as the README says: the warm server would hold the port
+    monkeypatch.setenv(
+        "DJ_SPRY_WARM", "0"
+    )  # as the README says: the warm server would hold the port
     project = copy_example(tmp_path / "proj")
     debug_port = free_port()
     edit(
@@ -823,7 +887,9 @@ def test_attaching_debugpy_survives_reloads(tmp_path, monkeypatch):
         for old, new in (("v1", "v2"), ("v2", "v3")):
             edit(project / "shop/views.py", f'MESSAGE = "{old}"', f'MESSAGE = "{new}"')
             wait_for(server.port, "/", lambda s, b, new=new: b == new)
-        assert not any(f.endswith(os.path.join("debugpy", "__init__.py")) for f in server.zygote()["pinned"])
+        assert not any(
+            f.endswith(os.path.join("debugpy", "__init__.py")) for f in server.zygote()["pinned"]
+        )
         socket.create_connection(("127.0.0.1", debug_port), timeout=5).close()
 
 
@@ -853,12 +919,16 @@ def test_a_warm_server_holds_back_its_setup_output_until_it_serves(tmp_path):
     project = copy_example(tmp_path / "proj")
     apps = project / "shop/apps.py"
     apps.write_text(
-        apps.read_text().replace("    def ready(self):\n", '    def ready(self):\n        print("ready() ran")\n')
+        apps.read_text().replace(
+            "    def ready(self):\n", '    def ready(self):\n        print("ready() ran")\n'
+        )
     )
     with Server(project) as server:
         wait_learned(server)
         wait_warm(server)
-        assert server.output().count("ready() ran") == 1  # the first server's, not the warm one's yet
+        assert (
+            server.output().count("ready() ran") == 1
+        )  # the first server's, not the warm one's yet
         edit(project / "shop/views.py", 'MESSAGE = "v1"', 'MESSAGE = "v2"')
         wait_for(server.port, "/", lambda s, b: b == "v2")
         out = server.output()
@@ -868,9 +938,12 @@ def test_a_warm_server_holds_back_its_setup_output_until_it_serves(tmp_path):
 
 
 def test_threads_ready_starts_in_a_warm_server_are_mentioned_once(tmp_path):
-    # A scheduler started once (RUN_MAIN) in ready() runs in the serving and the warm server at once.
+    # A scheduler started once (RUN_MAIN) in ready() runs in the serving and the warm server at
+    # once.
     project = copy_example(tmp_path / "proj")
-    (project / "shop/jobs.py").write_text("import time\n\n\ndef run():\n    while True:\n        time.sleep(1)\n")
+    (project / "shop/jobs.py").write_text(
+        "import time\n\n\ndef run():\n    while True:\n        time.sleep(1)\n"
+    )
     apps = project / "shop/apps.py"
     apps.write_text(
         apps.read_text().replace(
@@ -915,7 +988,9 @@ def test_a_warm_server_that_keeps_failing_the_same_way_is_given_up_quietly(tmp_p
             edit(project / "shop/views.py", f'MESSAGE = "v{i - 1}"', f'MESSAGE = "v{i}"')
             wait_for(server.port, "/", lambda s, b, i=i: b == f"v{i}")
         out = server.output()
-        assert out.count("not setting up servers ahead any more: setup failed twice (OSError") == 1, out
+        assert (
+            out.count("not setting up servers ahead any more: setup failed twice (OSError") == 1
+        ), out
         assert out.count("its setup failed") <= 1, out
 
 
