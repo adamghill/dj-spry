@@ -1,3 +1,5 @@
+import? '../django-lib-conventions/release.justfile'
+
 # Set up .venv with the dev group (the latest Django)
 sync:
     uv sync
