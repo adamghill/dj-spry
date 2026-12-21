@@ -8,7 +8,7 @@ faster. Anything we can't prove safe to preload stays out of the zygote.
 Before proposing a new approach, check `docs/adr/` for rejected and deferred ideas: a Rust
 rewrite, lazy imports and overriding `runserver` have already been measured and turned down.
 
-Conventions: `../django-lib-conventions/docs/conventions.md`, plus dj-overdrive's layer (`../dj-overdrive/docs/conventions.md`), which is stricter.
+Conventions: `../django-lib-conventions/docs/conventions.md`, plus dj-bebop's layer (`../dj-bebop/docs/conventions.md`), which is stricter.
 
 ## Commands
 
