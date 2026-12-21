@@ -33,6 +33,7 @@ classifiers = [
 Homepage = "https://github.com/adamghill/dj-spry"
 Source = "https://github.com/adamghill/dj-spry"
 Issues = "https://github.com/adamghill/dj-spry/issues"
+Changelog = "https://github.com/adamghill/dj-spry/blob/main/CHANGELOG.md"
 
 [project.scripts]
 dj-spry = "dj_spry.supervisor:main"
