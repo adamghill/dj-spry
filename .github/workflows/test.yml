@@ -34,10 +34,11 @@ jobs:
         # macOS is off: on GitHub's runners every server takes ~36 s to start (stock too, likely
         # socket.getfqdn), past the tests' 30 s deadline. Tested locally on macOS instead.
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
+          activate-environment: true
       - name: Install package + Django
         run: uv pip install -e . --group dev "${{ matrix.django }}"
       - name: Run tests
@@ -50,8 +51,8 @@ jobs:
     if: github.event_name == 'push' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Lint Python
         run: |
           uvx ruff check src tests bench example
@@ -60,8 +61,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Build sdist and wheel
         run: uv build
       - name: Install the wheel and import the command
@@ -69,7 +70,7 @@ jobs:
           uv venv /tmp/wheel-check
           uv pip install --python /tmp/wheel-check dist/*.whl
           /tmp/wheel-check/bin/python -c "import dj_spry.management.commands.dev, dj_spry.supervisor"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
