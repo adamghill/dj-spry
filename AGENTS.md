@@ -23,7 +23,7 @@ just check     # lint + type + test: run before you commit
 cd example && ../.venv/bin/python manage.py dev            # try it by hand
 ```
 
-Release: bump `version` in `pyproject.toml` (the only place it lives), then push a `vX.Y.Z` tag;
+Release: bump `version` in `pyproject.toml` (the only place it lives), then push a `X.Y.Z` tag;
 `.github/workflows/release.yml` publishes to PyPI with trusted publishing.
 
 Tests copy `example/` to a temp dir and edit files there; never edit `example/` from a test.
