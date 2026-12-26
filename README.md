@@ -168,7 +168,7 @@ The debugger has to reconnect after each reload, as with stock.
 * `SERVER_NAME` is looked up once per run instead of once per reload.
 * Docker bind mounts may not deliver file events; set `WATCHFILES_FORCE_POLLING=1`.
 * On Linux, a large project (e.g. with `node_modules`) may hit the inotify watch limit. Untested.
-* Tested on macOS and Linux with Python 3.11–3.14 and Django 5.2–6.1.
+* Tested on macOS and Linux with Python 3.11–3.15 and Django 5.2–6.1.
 
 ## Development
 
