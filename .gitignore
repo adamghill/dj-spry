@@ -6,4 +6,6 @@ example/db.sqlite3
 .dj_spry_cache/
 dist/
 .pytest_cache/
+.coverage
+.coverage.*
 .ruff_cache/
