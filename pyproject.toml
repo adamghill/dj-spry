@@ -44,6 +44,7 @@ dj-spry = "dj_spry.supervisor:main"
 [dependency-groups]
 dev = [
     "pytest",
+    "pytest-cov",
     "django-watchfiles",
     "django-browser-reload",
     "djangorestframework",
@@ -62,6 +63,18 @@ include = ["src", "tests", "example", "README.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+patch = ["subprocess"]  # the tests start real servers
+parallel = true
+
+[tool.coverage.report]
+# No fail_under: coverage finds untested code, it isn't a target.
+show_missing = true
+skip_covered = true
+skip_empty = true
+sort = "cover"
 
 [tool.ruff]
 line-length = 100

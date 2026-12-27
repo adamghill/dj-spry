@@ -9,6 +9,10 @@ sync:
 test *ARGS:
     env -u PYTHONDONTWRITEBYTECODE .venv/bin/python -m pytest -q {{ ARGS }}
 
+# The lines and branches the tests miss: test them, delete them, or leave them on purpose
+coverage *ARGS:
+    env -u PYTHONDONTWRITEBYTECODE .venv/bin/python -m pytest --cov=dj_spry {{ ARGS }}
+
 # The CI matrix (python x django) locally, via nox + uv. e.g. `just matrix -s tests-3.13`
 matrix *ARGS="-s tests":
     uvx nox {{ ARGS }}
