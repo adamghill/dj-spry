@@ -92,6 +92,9 @@ works is in `docs/adr/` and the docstrings.
   `test_a_runserver_with_its_own_server_stops_with_a_clear_message`.
 - **A failed child's stderr is shown on the 503, to the same machine only**. Guard:
   `test_a_crash_shows_its_error_in_the_browser_and_recovers`, `test_a_failed_system_check_shows_in_the_browser`.
+- **HTTPS (`--cert-file`): the handshake never runs in the thread that accepts, nor blocks the
+  zygote**: browsers open connections and send nothing. Guard:
+  `test_an_idle_connection_does_not_hold_up_others`, `test_the_error_page_is_https_too`.
 - **Interpreter flags (`-u`, `-W`, `-X`) are passed on** (`interpreter_flags`). Guard:
   `test_python_u_makes_a_print_in_a_view_show_at_once` (the harness sets `PYTHONUNBUFFERED=1`
   unless told not to).

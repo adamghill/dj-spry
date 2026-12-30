@@ -47,6 +47,8 @@ python manage.py dev  # takes the same arguments as runserver
 | `--watch PATH` | restart when this file, or anything under a directory, changes. Repeatable. Useful for any files outside the project, like a shared `../.env` |
 | `--exclude MODULE` | never preload this module or its submodules |
 | `--no-preload` | fork from a bare interpreter without preloading any modules |
+| `--cert-file PATH` | serve HTTPS with this certificate (see "HTTPS" below) |
+| `--key-file PATH` | the certificate's private key, if it isn't in the same file |
 
 Environment variables can also be used to configure dj-spry:
 
@@ -66,6 +68,18 @@ Environment variables can also be used to configure dj-spry:
 * **Integrates with other libraries:** packages that override the `runserver` command like `django.contrib.staticfiles`, `whitenoise.runserver_nostatic`, `django-livereload-server`, etc. all work as expected. Note: the `daphne` `runserver` is not supported.
 * **Installing packages works as expected:** any install, upgrade or uninstall reloads the server as expected.
 * **Code outside the project:** editable installs and code on `PYTHONPATH` reload the server as expected.
+
+## HTTPS
+
+Create a certificate that your browser trusts with [mkcert](https://github.com/FiloSottile/mkcert):
+
+```bash
+mkcert -install
+mkcert -cert-file cert.pem -key-file key.pem localhost 127.0.0.1
+python manage.py dev --cert-file cert.pem --key-file key.pem
+```
+
+Then go to `https://localhost:8000`. `request.is_secure()` is `True`, and the server only answers HTTPS. Don't commit the key.
 
 ## Measured
 
@@ -154,7 +168,7 @@ The debugger has to reconnect after each reload, as with stock.
 
 ## Known limitations
 
-* No speedup on Windows (needs `os.fork`): `dev` runs the stock `runserver` there. WSL works; keep the project in the Linux filesystem, not under `/mnt/c`, where changes are polled.
+* No speedup or HTTPS on Windows (needs `os.fork`): `dev` runs the stock `runserver` there. WSL works; keep the project in the Linux filesystem, not under `/mnt/c`, where changes are polled.
 * Settings that start threads slow reloads down; see "Preventing threads" above.
 * Libraries that start a thread when imported aren't preloaded. `--exclude MODULE` keeps any other module out; `--no-preload` turns preloading off.
 * State a preloaded library creates at import (a random ID, a start time, the hash seed) is shared by every server instead of new each reload. Use `--exclude` for a library that needs it fresh.

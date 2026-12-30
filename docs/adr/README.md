@@ -40,3 +40,4 @@ A mention of another ADR links to its file, e.g. [0009](0009-speedups-reuse-resu
 | 0024 | [Hand off django-browser-reload's event stream](0024-browser-reload-stream-handoff.md) | Proposed |
 | 0025 | [Replay the unapplied-migrations warning while its inputs are unchanged](0025-replay-the-migrations-warning.md) | Accepted (amends [0009](0009-speedups-reuse-results.md)) |
 | 0026 | [Set the next server up before learning, not after](0026-warm-server-before-learning.md) | Deferred |
+| 0027 | [HTTPS in the server class, with a certificate the user provides](0027-https-in-the-server-class.md) | Accepted |

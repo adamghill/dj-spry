@@ -69,6 +69,8 @@ def parse_args(argv):
     p.add_argument("--pythonpath")
     p.add_argument("--no-preload", action="store_true")
     p.add_argument("--exclude", action="append", default=[])
+    p.add_argument("--cert-file")
+    p.add_argument("--key-file")
     p.add_argument("runserver_args", nargs=argparse.REMAINDER)
     ns = p.parse_args(argv)
     if ns.runserver_args[:1] == ["--"]:
@@ -193,6 +195,11 @@ class Zygote:
     def __init__(self, ns, sock):
         self.ns = ns
         self.sock = sock
+        self.tls = None  # the SSLContext for HTTPS, which every server inherits
+        if ns.cert_file:
+            from dj_spry import tls
+
+            self.tls = tls.server_context(ns.cert_file, ns.key_file)
         self.state_dir = ns.state_dir
         self.roots = preload.library_roots()
         self.cache = preload.Cache(ns.project_dir)
@@ -433,6 +440,7 @@ class Zygote:
                     r,
                     self.req_w,
                     saved=saved,
+                    tls_context=self.tls,
                 )
             )
         os.close(r)
@@ -590,6 +598,7 @@ class Zygote:
             self.req_w,
             saved=times[1] if len(times) > 1 else None,
             ahead_ms=setup_ms,
+            tls_context=self.tls,
         )
 
     def use_warm(self, started, saved):
@@ -675,14 +684,32 @@ class Zygote:
         except OSError:
             return
         conn.setblocking(False)
+        if self.tls is not None:
+            from dj_spry import tls
+
+            try:
+                conn = tls.wrap(self.tls, conn)
+            except OSError:  # the client left
+                conn.close()
+                return
         self.pending[conn] = time.monotonic() + 5
 
     def unavailable(self, conn):
         """Answer a request that arrived while no child was serving with a 503 and the error."""
+        try:
+            request = conn.recv(65536)  # with HTTPS, also takes the handshake a step further
+        except OSError as e:
+            if self.tls is not None:
+                from dj_spry import tls
+
+                if tls.wants_more(e):
+                    return  # still pending
+            request = None
         del self.pending[conn]
         with conn:
+            if request is None:
+                return
             try:
-                request = conn.recv(65536)
                 peer = conn.getpeername()[0]
                 error = state.read_json(self.state_dir, state.CHILD_ERROR) or {}
                 conn.settimeout(1)
