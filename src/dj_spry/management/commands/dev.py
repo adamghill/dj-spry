@@ -7,7 +7,13 @@ from django.core.management.base import BaseCommand
 from dj_spry import interpreter_flags
 
 # dj-spry's own options; every other argument goes to runserver untouched.
-OWN_OPTIONS = {"--watch": True, "--exclude": True, "--no-preload": False}  # option -> takes a value
+OWN_OPTIONS = {  # option -> takes a value
+    "--watch": True,
+    "--exclude": True,
+    "--no-preload": False,
+    "--cert-file": True,
+    "--key-file": True,
+}
 
 
 def split_args(args):
@@ -33,7 +39,8 @@ class Command(BaseCommand):
         "Run the development server, forking each reload from a process that already "
         "imported Django and your libraries. Takes the same arguments as runserver, plus "
         "--watch PATH (repeatable: restart when it changes; .env and .env.* always do), "
-        "--exclude MODULE (never preload it) and --no-preload."
+        "--exclude MODULE (never preload it), --no-preload, and --cert-file PATH and "
+        "--key-file PATH (serve HTTPS)."
     )
 
     def run_from_argv(self, argv):

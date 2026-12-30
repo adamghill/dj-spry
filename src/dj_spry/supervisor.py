@@ -418,6 +418,8 @@ class Supervisor:
         no_preload=False,
         exclude=(),
         watch=(),
+        cert_file=None,
+        key_file=None,
     ):
         self.project_dir = project_dir
         self.state_dir = state_dir
@@ -429,6 +431,7 @@ class Supervisor:
         self.pythonpath = pythonpath
         self.no_preload = no_preload
         self.exclude = list(exclude)
+        self.cert_file, self.key_file = cert_file, key_file
         self.watch = [os.path.realpath(p) for p in watch]
         self.zygote = None
         self.cmd_w = None
@@ -490,6 +493,8 @@ class Supervisor:
         args += ["--no-preload"] if self.no_preload else []
         args += [f"--pythonpath={self.pythonpath}"] if self.pythonpath else []
         args += [f"--exclude={e}" for e in self.exclude]
+        args += [f"--cert-file={self.cert_file}"] if self.cert_file else []
+        args += [f"--key-file={self.key_file}"] if self.key_file else []
         fds = (r, self.sock.fileno())
         env = None
         if sys.platform == "darwin" and "OBJC_DISABLE_INITIALIZE_FORK_SAFETY" not in os.environ:
@@ -683,6 +688,26 @@ class Supervisor:
                 self.on_changes(changed, ts)
 
 
+def certificate(cert_file, key_file):
+    """Absolute paths (the zygote runs in the project's directory), once they are known to work."""
+    if not cert_file:
+        if key_file:
+            raise SystemExit("dj-spry: --key-file needs --cert-file")
+        return None, None
+    from dj_spry import tls
+
+    cert_file = os.path.abspath(cert_file)
+    key_file = os.path.abspath(key_file) if key_file else None
+    for path in filter(None, (cert_file, key_file)):
+        if not os.path.isfile(path):
+            raise SystemExit(f"dj-spry: {path} doesn't exist")
+    try:
+        tls.server_context(cert_file, key_file)
+    except (OSError, ValueError) as e:  # ssl.SSLError is an OSError
+        raise SystemExit(f"dj-spry: can't use the certificate {cert_file}: {e}") from None
+    return cert_file, key_file
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(
         prog="python -m dj_spry",
@@ -703,6 +728,10 @@ def main(argv=None):
         metavar="PATH",
         help="file or directory whose changes restart the server and zygote (.env and .env.* always do)",
     )
+    p.add_argument("--cert-file", metavar="PATH", help="serve HTTPS with this certificate (PEM)")
+    p.add_argument(
+        "--key-file", metavar="PATH", help="its private key, if it isn't in the certificate's file"
+    )
     p.add_argument("--argv0", default="manage.py", help=argparse.SUPPRESS)
     p.add_argument(
         "runserver_args", nargs=argparse.REMAINDER, help="arguments for runserver, after --"
@@ -722,6 +751,7 @@ def main(argv=None):
         )
     from dj_spry.zygote import bind, listen_address
 
+    cert_file, key_file = certificate(ns.cert_file, ns.key_file)
     addr, port, ipv6, pythonpath = listen_address(args)
     sock = bind(addr, port, ipv6)
     state_dir = ns.state_dir or tempfile.mkdtemp(prefix="dj-spry-")
@@ -746,6 +776,8 @@ def main(argv=None):
         no_preload=ns.no_preload,
         exclude=ns.exclude,
         watch=ns.watch,
+        cert_file=cert_file,
+        key_file=key_file,
     )
     try:
         sup.run()

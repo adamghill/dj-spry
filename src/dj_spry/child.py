@@ -93,7 +93,7 @@ def tracking_handler(base):
     return Handler
 
 
-def inherited_server_cls(base, fd, state_dir=None):
+def inherited_server_cls(base, fd, state_dir=None, tls_context=None):
     class InheritedSocketServer(base):
         def __init__(self, server_address, RequestHandlerClass, *args, **kwargs):
             # Connections with a request in progress: from accept() to the end of the first
@@ -115,6 +115,8 @@ def inherited_server_cls(base, fd, state_dir=None):
             self.server_name = server_name(host, state_dir) if state_dir else socket.getfqdn(host)
             self.server_port = port
             self.setup_environ()
+            if tls_context is not None:
+                self.base_environ["HTTPS"] = "on"  # wsgiref: makes wsgi.url_scheme "https"
 
         def server_activate(self):
             pass  # the zygote already called listen()
@@ -144,8 +146,20 @@ def inherited_server_cls(base, fd, state_dir=None):
         # Django puts ThreadingMixIn first in the MRO: these two are the methods it leaves alone.
         def get_request(self):
             conn, addr = super().get_request()
+            if tls_context is not None:
+                from dj_spry import tls
+
+                conn = tls.wrap(tls_context, conn)
             self.busy(conn, True)
             return conn, addr
+
+        def handle_error(self, request, client_address):
+            if tls_context is not None:
+                from dj_spry import tls
+
+                if tls.handled(sys.exc_info()[1], client_address[0]):
+                    return
+            super().handle_error(request, client_address)
 
         def shutdown_request(self, request):
             try:
@@ -381,6 +395,7 @@ def serve(
     request_fd=None,
     saved=None,
     ahead_ms=None,
+    tls_context=None,
 ):
     inherited, cmd = prepared
     drop_dead_connections()
@@ -390,7 +405,9 @@ def serve(
     unsupported(cmd)
     migrations = speedups.MigrationCheckCache(os.getcwd())
     migrations.install(cmd)
-    cmd.server_cls = inherited_server_cls(cmd.server_cls, sock_fd, state_dir)
+    cmd.server_cls = inherited_server_cls(cmd.server_cls, sock_fd, state_dir, tls_context)
+    if tls_context is not None:
+        cmd.protocol = "https"  # for the address runserver prints
     stock_on_bind = cmd.on_bind
 
     def on_bind(server_port):
@@ -415,5 +432,24 @@ def serve(
     cmd.run_from_argv([sys.argv[0], "runserver", *runserver_args, "--noreload"])
 
 
-def main(sock_fd, runserver_args, state_dir, started, changes_fd=None, request_fd=None, saved=None):
-    serve(prepare(), sock_fd, runserver_args, state_dir, started, changes_fd, request_fd, saved)
+def main(
+    sock_fd,
+    runserver_args,
+    state_dir,
+    started,
+    changes_fd=None,
+    request_fd=None,
+    saved=None,
+    tls_context=None,
+):
+    serve(
+        prepare(),
+        sock_fd,
+        runserver_args,
+        state_dir,
+        started,
+        changes_fd,
+        request_fd,
+        saved,
+        tls_context=tls_context,
+    )

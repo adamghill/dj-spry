@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -29,8 +30,12 @@ def free_port():
         return s.getsockname()[1]
 
 
-def get(port, path="/", timeout=10):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+def get(port, path="/", timeout=10, cafile=None):
+    if cafile:
+        context = ssl.create_default_context(cafile=cafile)
+        conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=timeout, context=context)
+    else:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         conn.request("GET", path)
         r = conn.getresponse()
@@ -39,12 +44,12 @@ def get(port, path="/", timeout=10):
         conn.close()
 
 
-def wait_for(port, path, pred, timeout=20):
+def wait_for(port, path, pred, timeout=20, cafile=None):
     deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
         try:
-            last = get(port, path, timeout=max(0.1, deadline - time.monotonic()))
+            last = get(port, path, max(0.1, deadline - time.monotonic()), cafile)
             if pred(*last):
                 return last
         except OSError as e:
@@ -61,7 +66,15 @@ def edit(path, old, new):
 
 
 class Server:
-    def __init__(self, project, mode="dj-spry", extra=(), python_flags=(), unbuffered_env=True):
+    def __init__(
+        self,
+        project,
+        mode="dj-spry",
+        extra=(),
+        python_flags=(),
+        unbuffered_env=True,
+        cafile=None,  # the certificate, for a server that uses HTTPS
+    ):
         assert mode in (*MODES, "manage.py dev")
         self.project, self.mode = Path(project), mode
         self.state_dir = self.project / ".dj-spry-state"
@@ -71,6 +84,13 @@ class Server:
         self.extra = list(extra)
         self.python_flags = list(python_flags)
         self.unbuffered_env = unbuffered_env
+        self.cafile = cafile
+
+    def get(self, path="/", timeout=10):
+        return get(self.port, path, timeout, self.cafile)
+
+    def wait_for(self, path, pred, timeout=20):
+        return wait_for(self.port, path, pred, timeout, self.cafile)
 
     def start(self):
         env = dict(os.environ)
@@ -105,7 +125,7 @@ class Server:
             if self.proc.poll() is not None:
                 raise AssertionError(f"server exited with {self.proc.returncode}:\n{self.output()}")
             try:
-                if get(self.port, "/", timeout=1)[0] == 200:
+                if self.get("/", timeout=1)[0] == 200:
                     return self
             except OSError:
                 pass
