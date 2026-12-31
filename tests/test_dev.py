@@ -768,6 +768,33 @@ def test_a_repeated_signal_does_not_interrupt_the_shutdown(
         s.stop()
 
 
+@pytest.mark.parametrize("presses", [1, 2])
+def test_ctrl_c_does_not_interrupt_the_servers_exit(project, default_sigint, presses):
+    # The server is still running its atexit callbacks when the zygote's SIGTERM arrives, and
+    # the second Ctrl-C.
+    with open(project / "shop/views.py", "a") as f:
+        f.write(
+            "\n\nimport atexit\nimport time\n\n\n@atexit.register\ndef slow_exit():\n"
+            "    print('EXIT STARTED', flush=True)\n    time.sleep(0.5)\n"
+            "    print('EXIT FINISHED', flush=True)\n"
+        )
+    s = Server(project).start()
+    try:
+        os.killpg(s.proc.pid, signal.SIGINT)
+        deadline = time.monotonic() + 5
+        while "EXIT STARTED" not in s.output() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if presses == 2:
+            os.killpg(s.proc.pid, signal.SIGINT)
+        code = s.proc.wait(10)
+        out = s.output()
+        assert "Traceback" not in out, out
+        assert "EXIT FINISHED" in out, out
+        assert code == 0, out
+    finally:
+        s.stop()
+
+
 def test_port_in_use_exits_with_the_stock_message(project):
     import socket
 

@@ -178,12 +178,21 @@ def inherited_server_cls(base, fd, state_dir=None):
 
         def serve_forever(self, poll_interval=0.5):
             signal.signal(signal.SIGTERM, self._on_sigterm)
-            with contextlib.suppress(_Stop):
-                super().serve_forever(poll_interval)
-            if self._stopping:
-                with self._idle:
-                    self._idle.wait_for(lambda: not self._busy, DRAIN_SECONDS)
-                raise SystemExit(0)
+            try:
+                with contextlib.suppress(_Stop):
+                    try:
+                        super().serve_forever(poll_interval)
+                    finally:
+                        self._handling = True  # nothing left to stop: _on_sigterm must not raise
+                if self._stopping:
+                    with self._idle:
+                        self._idle.wait_for(lambda: not self._busy, DRAIN_SECONDS)
+                    raise SystemExit(0)
+            finally:
+                # Ctrl-C ends this process, and then the zygote sends SIGTERM: neither may
+                # interrupt Python's exit (atexit callbacks). The zygote SIGKILLs one that hangs.
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
 
     InheritedSocketServer.__name__ = base.__name__
     return InheritedSocketServer
