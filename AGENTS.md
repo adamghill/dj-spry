@@ -80,9 +80,11 @@ works is in `docs/adr/` and the docstrings.
   `test_python_edit_ends_the_event_stream_at_once_and_changes_the_version`,
   `test_requests_during_a_reload_wait_instead_of_failing` (race: ~2 runs in 5).
 - **The child exits when its zygote dies**. Guard: `test_child_exits_when_the_zygote_dies`.
-- **Once shutdown starts, more SIGINTs and SIGTERMs are ignored until the process is gone**: one
-  Ctrl-C can arrive twice (`uv run`, `just`). Guard:
+- **Once shutdown starts, more SIGINTs and SIGTERMs are ignored until the process is gone**, in the
+  supervisor and the child: one Ctrl-C can arrive twice (`uv run`, `just`), and the zygote sends
+  SIGTERM to a child that Ctrl-C already ended. Guard:
   `test_a_repeated_signal_does_not_interrupt_the_shutdown`,
+  `test_ctrl_c_does_not_interrupt_the_servers_exit`,
   `test_stopping_again_after_an_interrupted_stop_finishes_the_job`.
 - **Idle pending connections are closed at fork**. Guard:
   `test_an_idle_connection_does_not_get_the_503_meant_for_requests`.
