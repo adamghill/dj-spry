@@ -1,5 +1,6 @@
 """End to end: run dj-spry on a copy of the example project and edit files under it."""
 
+import contextlib
 import glob
 import http.client
 import json
@@ -705,6 +706,64 @@ def test_sigterm_stops_every_process(project):
         assert not alive(zygote_pid) and not alive(child_pid)
         # an idle child stops at once: it doesn't sit out the drain timeout
         assert time.monotonic() - t < child.DRAIN_SECONDS
+    finally:
+        s.stop()
+
+
+def group_members(pgid):
+    out = subprocess.check_output(["ps", "-axo", "pid=,pgid="], text=True)
+    return [pid for pid, group in map(str.split, out.splitlines()) if int(group) == pgid]
+
+
+@pytest.fixture
+def default_sigint():
+    """Servers started here get SIGINT's default action, even if this run ignores it (`&`)."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+INT, TERM = signal.SIGINT, signal.SIGTERM
+
+
+@pytest.mark.parametrize(
+    ("signals", "delay_ms"),
+    [
+        ([INT], 0),
+        ([TERM], 0),
+        # During the cleanup (~10-20 ms), then while Python exits.
+        *[([INT, INT], ms) for ms in (2, 5, 10, 15, 20, 30, 40)],
+        ([INT, TERM], 15),
+        ([TERM, INT], 15),
+        ([TERM, TERM], 15),
+        ([INT] * 20, 3),
+    ],
+    ids=lambda v: "+".join(s.name for s in v[:3]) if isinstance(v, list) else f"{v}ms",
+)
+def test_a_repeated_signal_does_not_interrupt_the_shutdown(
+    project, tmp_path, monkeypatch, default_sigint, signals, delay_ms
+):
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmp))
+    s = Server(project, mode="manage.py dev").start()
+    try:
+        assert list(tmp.glob("dj-spry-*"))
+        for i, signum in enumerate(signals):
+            if i:
+                time.sleep(delay_ms / 1000)
+            # macOS: PermissionError if only zombies are left in the group
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(s.proc.pid, signum)
+        code = s.proc.wait(10)
+        out = s.output()
+        assert "Traceback" not in out and "KeyboardInterrupt" not in out, out
+        assert code == 0, out
+        deadline = time.monotonic() + 5
+        while group_members(s.proc.pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not group_members(s.proc.pid)
+        assert not list(tmp.glob("dj-spry-*"))
     finally:
         s.stop()
 

@@ -383,3 +383,24 @@ def test_a_library_file_edited_after_the_server_loaded_it_counts_when_first_poll
     w = Watcher(str(tmp_path), lambda: [str(old), str(edited)], loaded_at=lambda: loaded)
     assert w.poll() == {str(edited)}
     assert w.poll() == set()
+
+
+def test_stopping_again_after_an_interrupted_stop_finishes_the_job(tmp_path):
+    # Ctrl-C while restart_zygote() waits for the old zygote: main() stops it again
+    class Zygote:
+        waits = 0
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 1:
+                raise KeyboardInterrupt
+
+    sup = supervisor.Supervisor(str(tmp_path), str(tmp_path), [], sock=None)
+    r, sup.cmd_w = os.pipe()
+    zygote = sup.zygote = Zygote()
+    with pytest.raises(KeyboardInterrupt):
+        sup.stop_zygote()
+    sup.stop_zygote()
+    assert zygote.waits == 2 and sup.zygote is None
+    assert os.read(r, 100) == b"exit\n"
+    os.close(r)
