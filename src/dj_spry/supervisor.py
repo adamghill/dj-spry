@@ -514,9 +514,10 @@ class Supervisor:
     def stop_zygote(self):
         if self.zygote is None:
             return
-        self.send("exit")
-        assert self.cmd_w is not None  # set with self.zygote
-        os.close(self.cmd_w)
+        if self.cmd_w is not None:  # None: Ctrl-C interrupted a restart's stop_zygote()
+            self.send("exit")
+            w, self.cmd_w = self.cmd_w, None
+            os.close(w)
         try:
             self.zygote.wait(5)
         except subprocess.TimeoutExpired:
@@ -725,7 +726,16 @@ def main(argv=None):
     sock = bind(addr, port, ipv6)
     state_dir = ns.state_dir or tempfile.mkdtemp(prefix="dj-spry-")
     os.makedirs(state_dir, exist_ok=True)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # clean up the zygote and child
+    stopping = False
+
+    def interrupt(signum, frame):
+        if not stopping:
+            raise KeyboardInterrupt
+
+    # Both clean up the zygote and child. A shell's `&` starts jobs with SIGINT ignored: keep that.
+    signal.signal(signal.SIGTERM, interrupt)
+    if signal.getsignal(signal.SIGINT) is not signal.SIG_IGN:
+        signal.signal(signal.SIGINT, interrupt)
     sup = Supervisor(
         project_dir,
         state_dir,
@@ -740,8 +750,15 @@ def main(argv=None):
     try:
         sup.run()
     except KeyboardInterrupt:
-        pass
+        stopping = True  # here too: leaving this block runs destructors, which can be interrupted
     finally:
+        # One Ctrl-C can arrive twice (`uv run` and `just` forward it to a process group that
+        # already got it). The flag comes first: signal.signal() is a call, so a signal could
+        # still raise before it. SIG_IGN is for after main(): Python's exit puts the default
+        # action back in place of a handler, and a late signal would kill the process.
+        stopping = True
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         sup.stop_zygote()
         sock.close()
         if not ns.state_dir:

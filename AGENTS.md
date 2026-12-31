@@ -80,6 +80,10 @@ works is in `docs/adr/` and the docstrings.
   `test_python_edit_ends_the_event_stream_at_once_and_changes_the_version`,
   `test_requests_during_a_reload_wait_instead_of_failing` (race: ~2 runs in 5).
 - **The child exits when its zygote dies**. Guard: `test_child_exits_when_the_zygote_dies`.
+- **Once shutdown starts, more SIGINTs and SIGTERMs are ignored until the process is gone**: one
+  Ctrl-C can arrive twice (`uv run`, `just`). Guard:
+  `test_a_repeated_signal_does_not_interrupt_the_shutdown`,
+  `test_stopping_again_after_an_interrupted_stop_finishes_the_job`.
 - **Idle pending connections are closed at fork**. Guard:
   `test_an_idle_connection_does_not_get_the_503_meant_for_requests`.
 - **Non-socketserver runservers are refused** (`EXIT_UNSUPPORTED`, passed on). Guard:
@@ -153,5 +157,7 @@ pipe and atomically written JSON files in the state dir (`state.py`).
 - `test_requests_during_a_reload_wait_instead_of_failing` is weaker than its name: the mutation
   tried (child binds its own socket) broke startup instead; busy-from-accept fails ~2 runs in 5.
 - SIG_IGN after the first SIGTERM is not caught: the second SIGTERM usually coalesces with the first.
+- `main()`'s `stopping` flag is not caught: without it only a signal in the instant before SIG_IGN
+  is set gets through. Without SIG_IGN, or without both, the tests fail.
 - `test_editing_a_template_does_not_restart` was mutation-checked before templates went through
   `file_changed`; not rechecked since.
