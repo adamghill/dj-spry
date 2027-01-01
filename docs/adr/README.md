@@ -24,7 +24,7 @@ A mention of another ADR links to its file, e.g. [0009](0009-speedups-reuse-resu
 | 0008 | [Refuse runservers that aren't socketservers (daphne, channels)](0008-refuse-non-socketserver-runservers.md) | Accepted |
 | 0009 | [Speedups reuse results, never change them](0009-speedups-reuse-results.md) | Accepted |
 | 0010 | [Cache system checks, or run them after serving starts](0010-system-checks-not-cached-or-deferred.md) | Rejected |
-| 0011 | [Run other `manage.py` commands from the preloader (`dj test`)](0011-preloaded-management-commands.md) | Deferred |
+| 0011 | [Run other `manage.py` commands from the preloader (`dj test`)](0011-preloaded-management-commands.md) | Rejected |
 | 0012 | [Patch function bodies in place](0012-hot-patching-function-bodies.md) | Rejected |
 | 0013 | [Use free-threaded Python](0013-free-threading.md) | Rejected (for the zygote) |
 | 0014 | [Reload on everything stock would reload on](0014-watch-like-stock.md) | Accepted |
