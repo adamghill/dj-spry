@@ -43,7 +43,7 @@ dj-spry = "dj_spry.supervisor:main"
 # published package's metadata, and `uv run` / `uv sync` install them by default.
 [dependency-groups]
 dev = [
-    "pytest",
+    "pytest>=9",
     "pytest-cov",
     "django-watchfiles",
     "django-browser-reload",
@@ -61,7 +61,7 @@ packages = ["src/dj_spry"]
 [tool.hatch.build.targets.sdist]
 include = ["src", "tests", "example", "README.md", "LICENSE"]
 
-[tool.pytest.ini_options]
+[tool.pytest]
 testpaths = ["tests"]
 
 [tool.coverage.run]
@@ -114,3 +114,6 @@ include = ["src"]
 
 [tool.ty.environment]
 python = ".venv"
+
+[tool.django-lib-conventions.skip]
+typeguard = "there are few type hints to check yet (see dj-bebop's docs/conventions.md)"
