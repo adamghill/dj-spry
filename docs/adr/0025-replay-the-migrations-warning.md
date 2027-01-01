@@ -50,5 +50,5 @@ change from 2 to 1 unapplied, then disappear after `migrate`. It must reappear a
 - Leave it ([0009](0009-speedups-reuse-results.md) as is): the common feature-branch case pays the full check on every reload.
 - Cache the migration plan rather than the output: more state to keep correct, and nothing
   else uses the plan.
-- Run the check after serving starts: that is [0010](0010-system-checks-not-cached-or-deferred.md)'s deferred option. It changes when the warning
+- Run the check after serving starts: that is [0010](0010-system-checks-not-cached-or-deferred.md)'s rejected option. It changes when the warning
   prints, which [0009](0009-speedups-reuse-results.md) rules out for speedups.
