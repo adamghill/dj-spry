@@ -20,7 +20,7 @@ just bench     # reload latency vs stock
 just lint      # ruff check + format --check; `just fmt` fixes
 just type      # ty on src/ (tests are left out)
 just check     # lint + type + test: run before you commit
-cd example && ../.venv/bin/python manage.py dev            # try it by hand
+cd example && uv run python manage.py dev                  # try it by hand
 ```
 
 Release: bump `version` in `pyproject.toml` (the only place it lives), then push a `X.Y.Z` tag;
