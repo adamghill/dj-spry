@@ -35,7 +35,7 @@ A mention of another ADR links to its file, e.g. [0009](0009-speedups-reuse-resu
 | 0019 | [Set the next server up ahead (warm server)](0019-warm-server-set-up-ahead.md) | Accepted |
 | 0020 | [Rewrite in Rust; vendor or rewrite watchfiles](0020-no-rust-rewrite.md) | Rejected |
 | 0021 | [Windows: `manage.py dev` runs the stock runserver in-process](0021-windows-runs-stock-runserver.md) | Accepted |
-| 0022 | [Partial re-import of changed modules](0022-partial-reimport.md) | Experimental, opt-in, being tested |
+| 0022 | [Partial re-import of changed modules](0022-partial-reimport.md) | Rejected |
 | 0023 | [Python 3.15 lazy imports (PEP 810)](0023-lazy-imports.md) | Rejected |
 | 0024 | [Hand off django-browser-reload's event stream](0024-browser-reload-stream-handoff.md) | Proposed |
 | 0025 | [Replay the unapplied-migrations warning while its inputs are unchanged](0025-replay-the-migrations-warning.md) | Accepted (amends [0009](0009-speedups-reuse-results.md)) |

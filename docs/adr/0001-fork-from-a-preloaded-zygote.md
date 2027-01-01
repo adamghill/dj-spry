@@ -25,6 +25,6 @@ provably safe to preload stays out of the zygote.
 
 ## Alternatives considered
 - Keep stock's reloader and just watch faster (django-watchfiles): still pays every import.
-- Reload modules in place: not stock-like; revisited much later as opt-in ([0022](0022-partial-reimport.md)).
+- Reload modules in place: not stock-like; tried much later and rejected ([0022](0022-partial-reimport.md)).
 - Start the new zygote while the old one exits (~20 ms on settings edits): rejected; the old
   zygote could write state files after the supervisor cleared them for the new one.
