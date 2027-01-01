@@ -20,7 +20,8 @@ MODES = ("dj-spry", "stock", "stock+watchfiles")
 
 
 def copy_example(dst):
-    shutil.copytree(EXAMPLE, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    # .dj_spry_cache: left there by running the example by hand, and tests start without one.
+    shutil.copytree(EXAMPLE, dst, ignore=shutil.ignore_patterns("__pycache__", ".dj_spry_cache"))
     return Path(dst)
 
 
