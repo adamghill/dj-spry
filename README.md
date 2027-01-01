@@ -79,7 +79,7 @@ mkcert -cert-file cert.pem -key-file key.pem localhost 127.0.0.1
 python manage.py dev --cert-file cert.pem --key-file key.pem
 ```
 
-Then go to `https://localhost:8000`. `request.is_secure()` is `True`, and the server only answers HTTPS. Don't commit the key.
+Then go to `https://localhost:8000`. The browser shows a warning for any address that isn't in the `mkcert` command, like `0.0.0.0` or the computer's IP address: add the ones you open. `request.is_secure()` is `True`, and the server only answers HTTPS. Don't commit the key.
 
 ## Measured
 
