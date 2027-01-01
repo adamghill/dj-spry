@@ -10,7 +10,7 @@ import time
 import pytest
 from harness import Server, copy_example, edit, get
 
-from dj_spry import supervisor
+from dj_spry import supervisor, tls
 
 
 @pytest.fixture(scope="module")
@@ -97,6 +97,43 @@ def test_plain_http_gets_a_message_instead_of_a_traceback(project, cert):
         assert s.get("/")[0] == 200
         assert "over HTTP, but it only supports HTTPS" in s.output()
         assert "Traceback" not in s.output()
+
+
+def test_a_client_that_rejects_the_certificate_gets_one_line_and_one_that_leaves_gets_none(
+    project, cert
+):
+    with serve(project, cert) as s:
+        socket.create_connection(("127.0.0.1", s.port)).close()  # browsers connect ahead
+        with (
+            socket.create_connection(("127.0.0.1", s.port), timeout=5) as raw,
+            pytest.raises(ssl.SSLCertVerificationError),
+        ):
+            ssl.create_default_context().wrap_socket(raw, server_hostname="127.0.0.1")
+        deadline = time.monotonic() + 5
+        while "HTTPS error from 127.0.0.1: " not in s.output():
+            assert time.monotonic() < deadline, s.output()
+            time.sleep(0.02)
+        assert s.get("/")[0] == 200
+        errors = [line for line in s.output().splitlines() if "HTTPS error" in line]
+        assert len(errors) == 1 and "UNKNOWN_CA" in errors[0], s.output()
+        assert "Traceback" not in s.output()
+
+
+def test_writing_to_a_client_that_left_prints_nothing(cert, capfd):
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        client = socket.create_connection(listener.getsockname())
+        conn = tls.wrap(tls.server_context(*cert), listener.accept()[0])
+        client.close()
+        with conn, pytest.raises(ssl.SSLEOFError) as e:
+            conn.sendall(b"response")
+    assert tls.handled(e.value, "127.0.0.1")
+    assert capfd.readouterr().err == ""
+
+
+def test_errors_that_are_not_about_tls_are_left_to_runserver(capfd):
+    assert not tls.handled(ValueError("a bug"), "127.0.0.1")
+    assert not tls.handled(ConnectionResetError(), "127.0.0.1")
+    assert capfd.readouterr().err == ""
 
 
 def test_a_response_without_a_length_ends_cleanly(project, cert):
