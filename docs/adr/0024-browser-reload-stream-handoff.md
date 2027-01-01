@@ -9,5 +9,4 @@ on the example project. (From reading the script; not measured in a browser.)
 
 ## Decision (proposed)
 Keep the old server's stream open until the new server is ready, then send "reload" down it at
-once, skipping the 100 ms wait and a reconnect. Ranked after partial re-import and before
-merging kqueue.
+once, skipping the 100 ms wait and a reconnect. Ranked before merging kqueue.
